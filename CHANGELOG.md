@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- The Tetris web app starts when the page loads. `start()` called an `update()` function that
+  did not exist, so it stopped with `ReferenceError: update is not defined` before it started the
+  drop timer: pieces never fell, and the same happened when the game restarted after game over.
+  `update()` now writes the score, lines and level to the header.
 - A placement in the eBlocks web app that fills a row and a column at once clears both.
   `checkLines()` cleared the full rows before it looked at the columns, which emptied the cell
   the column shared with the row, so the column stayed on the board and was not scored. Full
