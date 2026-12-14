@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- A placement in the eBlocks web app that fills a row and a column at once clears both.
+  `checkLines()` cleared the full rows before it looked at the columns, which emptied the cell
+  the column shared with the row, so the column stayed on the board and was not scored. Full
+  rows and columns are now found first and then cleared together.
 - The eTimer web app works in browsers without the Notification API (iOS Safari before 16.4, some
   embedded web views). It read `Notification.permission` unguarded, so the script stopped with a
   `ReferenceError` on load, and at the end of every timer the display stayed at `00:00` instead of
