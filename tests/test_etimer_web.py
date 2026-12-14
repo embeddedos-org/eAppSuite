@@ -54,6 +54,15 @@ if (withNotification === '1') {
   Notification.permission = 'granted';
   Notification.requestPermission = () => Promise.resolve('granted');
   sandbox.Notification = Notification;
+} else if (withNotification === '2') {
+  // Android Chrome: the API exists and reports 'granted', but constructing a
+  // Notification from a page context throws.
+  function Notification() {
+    throw new TypeError("Failed to construct 'Notification': Illegal constructor.");
+  }
+  Notification.permission = 'granted';
+  Notification.requestPermission = () => Promise.resolve('granted');
+  sandbox.Notification = Notification;
 }
 const out = {};
 try {
@@ -76,9 +85,10 @@ process.stdout.write(JSON.stringify(out));
 """
 
 
-def run(with_notification):
+def run(mode):
+    """mode: "0" no Notification API, "1" working API, "2" API that throws."""
     proc = subprocess.run(
-        [NODE, "-e", HARNESS, str(HTML), "1" if with_notification else "0"],
+        [NODE, "-e", HARNESS, str(HTML), mode],
         check=False,
         capture_output=True,
         text=True,
@@ -90,7 +100,7 @@ def run(with_notification):
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
 def test_etimer_runs_without_notification_api():
-    got = run(with_notification=False)
+    got = run("0")
     assert "error" not in got, got.get("error")
     # A finished break resets to its full length, ready for the next one.
     assert got["display"] == "05:00"
@@ -101,7 +111,26 @@ def test_etimer_runs_without_notification_api():
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
 def test_etimer_still_notifies_when_the_api_exists():
-    got = run(with_notification=True)
+    got = run("1")
     assert "error" not in got, got.get("error")
     assert got["display"] == "05:00"
     assert got["notified"] == ["Short Break complete!"]
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_etimer_resets_when_constructing_a_notification_throws():
+    """A notification that cannot be delivered must not strand the timer.
+
+    Android Chrome reports Notification.permission === 'granted' but throws
+    'Illegal constructor' for a page-context Notification, requiring
+    ServiceWorkerRegistration.showNotification() instead.  The throw happens
+    after the interval is cleared and the session is counted, so without
+    best-effort delivery setMode() never runs: the display stays at 00:00 and
+    the next start counts another session instead of resetting.
+    """
+    got = run("2")
+    assert "error" not in got, got.get("error")
+    assert got["display"] == "05:00", got
+    assert got["sessions"] == 1
+    assert got["button"] == "Start"
+    assert got["running"] == 0

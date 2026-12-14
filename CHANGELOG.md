@@ -7,6 +7,39 @@
   embedded web views). It read `Notification.permission` unguarded, so the script stopped with a
   `ReferenceError` on load, and at the end of every timer the display stayed at `00:00` instead of
   resetting to the full length.
+- The eConverter web app shows whole results for miles and acres. It used rounded rates for the
+  mile (1609.34 m), the square foot (0.092903 m²) and the acre (4046.86 m²), so 1 mi showed as
+  5279.99 ft, 1 acre as 43560.1 ft² and 1 km as 0.621373 mi. The rates are now the exact
+  definitions (1609.344 m, 0.09290304 m², 4046.8564224 m²): 5280 ft, 43560 ft², 0.621371 mi.
+- The eVirus Tower Defense web app pays 10 points and 5 gold once for each virus destroyed. A
+  bullet that landed on a virus another bullet had already destroyed paid again, as did one that
+  landed on a virus that had already got through, so towers firing together at the same virus
+  inflated the score and gold; a virus destroyed by splash damage next to the target paid nothing.
+- The Minesweeper web app ends the game when it is won. `checkWin()` showed the "You Win" alert
+  without setting `gameOver`, and the flood fill that opens empty cells calls it once per cell it
+  opens, so a game won by opening an empty area showed the alert again for each of those cells.
+  The board also stayed live after a win: clicking a mine that was still closed showed
+  "Game Over", and mines could still be flagged.
+- Two turns pressed within one move no longer reverse the Snake web app into itself. `setDir()`
+  checked each turn against the current direction and replaced it at once, so moving right and
+  pressing Up then Left before the next move set the direction to left, and the next move ran the
+  head into the body. Turns now wait for the next move, each checked against the one before it
+  (at most two are kept).
+- `generate_apps_json.py` sets `meta.total_apps`. It built `meta` with `version`,
+  `lastUpdated`, `org` and `hubUrl` but never `total_apps`, so a freshly generated
+  `data/apps.json` failed the project's own validator.
+- `validate_apps.py` rejects an app `version` with trailing text. `VERSION_RE` had no
+  end anchor, so `"1.2.3beta"`, `"1.0.0-rc1"` and `"1.0.0; DROP TABLE"` all validated.
+  The check also uses `fullmatch` rather than `match`: Python's `$` matches just before
+  a final newline, so `"1.2.3\n"` passed even with the anchor added.
+- `schemas/app-metadata.schema.json` anchors the per-app `version` pattern. The schema is
+  a second, consumer-facing gate and its pattern was unanchored while the sibling
+  `meta.version` pattern was already anchored, so a consumer validating with the schema
+  alone still accepted `"1.2.3beta"` -- which `js/marketplace.js` interpolates into
+  `innerHTML`.
+- `release-app.yml` fails the release when a `*-v*` tag does not yield a bare `x.y.z`
+  version. It copies everything after `-v` straight into the app record, so a tag such as
+  `eoffice-desktop-v1.2.3-beta` would have published a catalogue the validator rejects.
 - `test_app_lifecycle` now checks the apps. It guarded every check with `#ifdef EAPPS_BUILD_<CATEGORY>`,
   but `tests/CMakeLists.txt` never passed those defines, so it ran 0 assertions and always passed.
   The enabled categories are now compiled in and `esettings` and `ebot` are linked. The test fails
