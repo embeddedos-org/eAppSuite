@@ -7,6 +7,31 @@
   canvas size, which clears a canvas, and then filled it white, so any resize (a window resize, a
   phone or tablet turned on its side) erased the drawing. The picture is now copied before the
   canvas is resized and put back afterwards; a smaller window crops it.
+- The Tetris web app starts when the page loads. `start()` called an `update()` function that
+  did not exist, so it stopped with `ReferenceError: update is not defined` before it started the
+  drop timer: pieces never fell, and the same happened when the game restarted after game over.
+  `update()` now writes the score, lines and level to the header.
+- A placement in the eBlocks web app that fills a row and a column at once clears both.
+  `checkLines()` cleared the full rows before it looked at the columns, which emptied the cell
+  the column shared with the row, so the column stayed on the board and was not scored. Full
+  rows and columns are now found first and then cleared together.
+- The eTimer web app works in browsers without the Notification API (iOS Safari before 16.4, some
+  embedded web views). It read `Notification.permission` unguarded, so the script stopped with a
+  `ReferenceError` on load, and at the end of every timer the display stayed at `00:00` instead of
+  resetting to the full length.
+- The eConverter web app shows whole results for miles and acres. It used rounded rates for the
+  mile (1609.34 m), the square foot (0.092903 m²) and the acre (4046.86 m²), so 1 mi showed as
+  5279.99 ft, 1 acre as 43560.1 ft² and 1 km as 0.621373 mi. The rates are now the exact
+  definitions (1609.344 m, 0.09290304 m², 4046.8564224 m²): 5280 ft, 43560 ft², 0.621371 mi.
+- The eVirus Tower Defense web app pays 10 points and 5 gold once for each virus destroyed. A
+  bullet that landed on a virus another bullet had already destroyed paid again, as did one that
+  landed on a virus that had already got through, so towers firing together at the same virus
+  inflated the score and gold; a virus destroyed by splash damage next to the target paid nothing.
+- The Minesweeper web app ends the game when it is won. `checkWin()` showed the "You Win" alert
+  without setting `gameOver`, and the flood fill that opens empty cells calls it once per cell it
+  opens, so a game won by opening an empty area showed the alert again for each of those cells.
+  The board also stayed live after a win: clicking a mine that was still closed showed
+  "Game Over", and mines could still be flagged.
 - Two turns pressed within one move no longer reverse the Snake web app into itself. `setDir()`
   checked each turn against the current direction and replaced it at once, so moving right and
   pressing Up then Left before the next move set the direction to left, and the next move ran the

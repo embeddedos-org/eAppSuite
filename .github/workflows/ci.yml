@@ -46,8 +46,18 @@ jobs:
         run: python3 -m pip install --upgrade pytest
       - name: Web app conversion regression tests
         run: python3 -m pytest tests/test_econverter_web.py -v
+      - name: check_formats.py working-directory regression test
+        run: python3 -m pytest tests/test_check_formats_path.py -v
       - name: Snake web-app regression tests
         run: python3 -m pytest tests/test_snake_web.py -v
+      - name: Minesweeper web-app regression tests
+        run: python3 -m pytest tests/test_minesweeper_web.py -v
+      - name: eBlocks web-app regression tests
+        run: python3 -m pytest tests/test_eblocks_web.py -v
+      - name: eTimer web-app regression tests
+        run: python3 -m pytest tests/test_etimer_web.py -v
+      - name: Tetris web-app regression tests
+        run: python3 -m pytest tests/test_tetris_web.py -v
   build:
     name: Native (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
