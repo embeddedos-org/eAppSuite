@@ -133,17 +133,36 @@ footer{padding:12px 20px;text-align:center;font-size:11px;color:#94a3b8;border-t
 <script>
 
 const canvas=document.getElementById('paintCanvas'),ctx=canvas.getContext('2d');
-let tool='pen',drawing=false,startX,startY,snapshot;
+let tool='pen',drawing=false,startX,startY,snapshot,lastX=0,lastY=0;
 // Setting the canvas size clears it, so keep the picture across a resize (after the
 // first sizing, which starts the blank page). A smaller window crops it.
-let sized=false;
-function resize(){const picture=sized&&canvas.width&&canvas.height?ctx.getImageData(0,0,canvas.width,canvas.height):null;canvas.width=canvas.offsetWidth;canvas.height=canvas.offsetHeight;ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);if(picture)ctx.putImageData(picture,0,0);sized=true;}
+// `saved` is held outside resize() because a window can be resized to nothing at all
+// (a hidden tab, display:none); the picture has to outlive that until there is
+// somewhere to put it back.
+let sized=false,saved=null;
+function resize(){
+  // A shape being dragged is previewed on top of `snapshot`; take the preview off
+  // first, or the resize bakes it into the picture for good.
+  if(drawing&&snapshot&&tool!=='pen'&&tool!=='eraser')ctx.putImageData(snapshot,0,0);
+  if(sized&&canvas.width&&canvas.height)saved=ctx.getImageData(0,0,canvas.width,canvas.height);
+  canvas.width=canvas.offsetWidth;canvas.height=canvas.offsetHeight;
+  ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+  if(saved&&canvas.width&&canvas.height){ctx.putImageData(saved,0,0);saved=null;}
+  // Sizing the canvas also resets the context, including the current path, so a
+  // stroke in progress has to be restarted from the last point or it breaks in two.
+  if(drawing&&canvas.width&&canvas.height){
+    snapshot=ctx.getImageData(0,0,canvas.width,canvas.height);
+    if(tool==='pen'||tool==='eraser'){ctx.beginPath();ctx.moveTo(lastX,lastY);}
+  }
+  sized=true;
+}
 window.addEventListener('resize',resize);resize();
 function getPos(e){const r=canvas.getBoundingClientRect();const t=e.touches?e.touches[0]:e;return{x:t.clientX-r.left,y:t.clientY-r.top};}
-function startDraw(e){drawing=true;const p=getPos(e);startX=p.x;startY=p.y;snapshot=ctx.getImageData(0,0,canvas.width,canvas.height);if(tool==='pen'||tool==='eraser'){ctx.beginPath();ctx.moveTo(p.x,p.y);}}
+function startDraw(e){drawing=true;const p=getPos(e);startX=p.x;startY=p.y;lastX=p.x;lastY=p.y;snapshot=ctx.getImageData(0,0,canvas.width,canvas.height);if(tool==='pen'||tool==='eraser'){ctx.beginPath();ctx.moveTo(p.x,p.y);}}
 function draw(e){if(!drawing)return;e.preventDefault();const p=getPos(e);const color=document.getElementById('colorPicker').value;const size=document.getElementById('sizeSlider').value;ctx.strokeStyle=tool==='eraser'?'white':color;ctx.lineWidth=size;ctx.lineCap='round';
   if(tool==='pen'||tool==='eraser'){ctx.lineTo(p.x,p.y);ctx.stroke();}
-  else{ctx.putImageData(snapshot,0,0);ctx.beginPath();if(tool==='line'){ctx.moveTo(startX,startY);ctx.lineTo(p.x,p.y);ctx.stroke();}else if(tool==='rect'){ctx.strokeRect(startX,startY,p.x-startX,p.y-startY);}else if(tool==='circle'){const r=Math.sqrt((p.x-startX)**2+(p.y-startY)**2);ctx.arc(startX,startY,r,0,Math.PI*2);ctx.stroke();}}}
+  else{ctx.putImageData(snapshot,0,0);ctx.beginPath();if(tool==='line'){ctx.moveTo(startX,startY);ctx.lineTo(p.x,p.y);ctx.stroke();}else if(tool==='rect'){ctx.strokeRect(startX,startY,p.x-startX,p.y-startY);}else if(tool==='circle'){const r=Math.sqrt((p.x-startX)**2+(p.y-startY)**2);ctx.arc(startX,startY,r,0,Math.PI*2);ctx.stroke();}}
+  lastX=p.x;lastY=p.y;}
 function endDraw(){drawing=false;}
 canvas.addEventListener('mousedown',startDraw);canvas.addEventListener('mousemove',draw);canvas.addEventListener('mouseup',endDraw);
 canvas.addEventListener('touchstart',startDraw,{passive:false});canvas.addEventListener('touchmove',draw,{passive:false});canvas.addEventListener('touchend',endDraw);
