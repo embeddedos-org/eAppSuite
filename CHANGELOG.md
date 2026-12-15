@@ -3,6 +3,25 @@
 ## [Unreleased]
 
 ### Fixed
+- Resizing the window no longer wipes the picture in the ePaint web app. `resize()` set the
+  canvas size, which clears a canvas, and then filled it white, so any resize (a window resize, a
+  phone or tablet turned on its side) erased the drawing. The picture is now copied before the
+  canvas is resized and put back afterwards; a smaller window crops it.
+- A window resized to nothing no longer costs the ePaint picture. The copy was held in a local
+  variable, so a resize to a zero-sized canvas (a hidden tab, a collapsed layout) dropped it and
+  the next resize back to a visible size had nothing to put back: measured in Chrome, 1116 inked
+  pixels before and 0 after. The copy is now kept until there is somewhere to put it.
+- A stroke drawn while the ePaint window is resized no longer breaks in two, and a shape being
+  dragged is no longer stamped into the picture. Sizing a canvas also resets the drawing path and
+  the page kept the pre-resize snapshot, so a pen stroke lost the segment across the resize (a
+  247 px gap, measured) and an abandoned rectangle preview was left behind (4000 inked pixels
+  where the finished drawing has 1440). The stroke now restarts from the last point and the
+  preview is taken off before the canvas is resized, and redrawn on the refreshed snapshot so a
+  drag released without a further pointer move still keeps its shape.
+- Clear sticks in the ePaint web app when the window is collapsed to nothing. The handler fills
+  the canvas, which is zero-sized at that point, while the picture kept for the next resize was
+  left alone, so widening the window brought the cleared drawing back. Clear now drops that copy
+  too.
 - The Tetris web app starts when the page loads. `start()` called an `update()` function that
   did not exist, so it stopped with `ReferenceError: update is not defined` before it started the
   drop timer: pieces never fell, and the same happened when the game restarted after game over.
