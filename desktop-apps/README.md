@@ -49,7 +49,7 @@ All releases published to [GitHub Releases](https://github.com/embeddedos-org/eA
 
 ## CI/CD
 
-Automated via `.github/workflows/build-desktop.yml`:
+Automated via the build-desktop jobs in `.github/workflows/release.yml`:
 - **eOffice:** Electron Builder → `.exe` `.dmg` `.AppImage` (signed if secrets configured)
 - **EoStudio:** PyInstaller → `.exe` `.dmg` `.AppImage`
 - **EoSim:** PyInstaller → `.exe` `.dmg` `.AppImage` + Docker image to Docker Hub

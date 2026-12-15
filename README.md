@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/tag/embeddedos-org/eApps?label=release&sort=semver)](https://github.com/embeddedos-org/eApps/releases)
 [![License](https://img.shields.io/github/license/embeddedos-org/eApps)](LICENSE)
 <!-- end: org-uniform badges (audit-2026-05) -->
-[![Book](https://github.com/embeddedos-org/eApps/actions/workflows/book-build.yml/badge.svg)](https://github.com/embeddedos-org/eApps/actions/workflows/book-build.yml)
+[![Book](https://github.com/embeddedos-org/eApps/actions/workflows/docs.yml/badge.svg)](https://github.com/embeddedos-org/eApps/actions/workflows/docs.yml)
 
 eApps holds the EoS application catalog (`data/apps.json`), the static storefront
 that displays it, a suite of C/LVGL apps for EoS and desktop targets, and per-platform
@@ -142,25 +142,24 @@ data/apps.json  ──read by──>  index.html + js/marketplace.js  ──depl
 ```
 
 GitHub Actions workflows in `.github/workflows/` build and release each category when a
-matching tag is pushed. Each workflow defines its exact steps, required secrets and
+matching tag is pushed. Each job defines its exact steps, required secrets and
 outputs. Some of these pipelines package folders that are still scaffolds (see Status).
+The repository may only have the workflow files below (the org allowlist in
+`governance/workflows.json` in embeddedos-org/.github); new jobs go into one of them.
 
-| Workflow | Trigger |
+| Workflow | Jobs and triggers |
 |---|---|
-| `ci.yml` | Push / PR to `master`: catalog validation, web app tests, native build and `ctest` on Linux/macOS/Windows, per-category builds, sanitizers, JS lanes |
-| `deploy-marketplace.yml` | Push to `master` touching `index.html`, `css/`, `js/`, `data/` |
-| `deploy-pages.yml` | Push to `master` touching `docs/site/` |
-| `build-browser-extensions.yml` | Tags `eoffice-chrome-v*`, `eoffice-firefox-v*`, `eoffice-safari-v*`, `eos-ext-*-v*` |
-| `build-vscode-extension.yml` | Tag `eoffice-vscode-v*` |
-| `build-mobile.yml` | Tags `eride-v*`, `esocial-v*`, `etrack-v*`, `etravel-v*`, `ewallet-v*` |
-| `build-desktop.yml` | Tags `eoffice-desktop-v*`, `eostudio-v*`, `eosim-v*`, `ebrowser-v*` |
-| `build-cli-tools.yml` / `build-enterprise.yml` | Tags `eos-cli-v*`, `eos-*-cli-v*` / `enterprise-*-v*` |
-| `release-app.yml` | Any `*-v*` tag: GitHub Release and `apps.json` update |
-| `release.yml`, `release-suite.yml` | `vX.Y.Z` tags |
+| `ci.yml` | Push to `main`/`master`/`develop`, PRs into `main`/`master`, manual and `repository_dispatch` runs: catalog validation, web app tests, native build and `ctest` on Linux/macOS/Windows, per-category builds, sanitizers, JS lanes. Also the native-apps jobs (push to `main` touching `apps/`, `core/`, `cmake/`, `port/` or `CMakeLists.txt`; PRs into `main` touching the first four), the cross-repo dispatch after a push to `master`/`main`, and the workflow allowlist guard |
+| `docs.yml` | Marketplace deploy (push to `master` touching `index.html`, `css/`, `js/`, `data/`, `assets/`), product page deploy (`docs/site/`), web app build and deploy (`web-apps/`), book PDF, promo video |
+| `release.yml` | Category builds on tags: browser extensions (`eoffice-chrome-v*`, `eoffice-firefox-v*`, `eoffice-safari-v*`, `eos-ext-*-v*`), VS Code extension (`eoffice-vscode-v*`), mobile (`eride-v*`, `esocial-v*`, `etrack-v*`, `etravel-v*`, `ewallet-v*`), desktop (`eoffice-desktop-v*`, `eostudio-v*`, `eosim-v*`, `ebrowser-v*`), CLI tools (`eos-cli-v*`, `eos-*-cli-v*`), enterprise (`enterprise-*-v*`). Any `*-v*` tag: GitHub Release and `apps.json` update. `vX.Y.Z` tags: release, suite release and `release` branch sync. Manual (`only` input): any category build, stable release, native release, suite installers |
+| `scheduled.yml` | Nightly, weekly, simulation, EoSim sanity and mobile platform tests; manual release-all (runs the category builds through `release.yml` and `docs.yml`) |
+| `pr-policy.yml` | Linked-issue check and PR author auto-assign |
+| `codeql.yml`, `scorecard.yml` | CodeQL, OpenSSF Scorecard |
 
-Other workflows cover CodeQL, OpenSSF Scorecard, nightly/weekly jobs, simulation and
-mobile tests, the book PDF and the promo video. `ci-native.yml` only triggers on
-pushes to `main`, but the default branch is `master`, so `ci.yml` is the workflow that
+On pull requests the CI/CD jobs in `ci.yml`, `codeql.yml` and `docs.yml` run only
+after an approving review; before that only the workflow guard and `pr-policy.yml`
+run. The native-apps jobs only run for pushes to and pull requests into `main`, but
+the default branch is `master`, so the `build` job in `ci.yml` is the one that
 actually runs the native build.
 
 ---
@@ -267,7 +266,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.
 
 `master` is the line of development; every PR lands here. `release` is a
 rolling pointer to the latest released `vX.Y.Z` tag, updated automatically
-by [`.github/workflows/sync-release-branch.yml`](.github/workflows/sync-release-branch.yml).
+by the `sync-release-branch` job in [`.github/workflows/release.yml`](.github/workflows/release.yml).
 Tags are immutable.
 
 See [embeddedos-org/.github/STANDARDS.md](https://github.com/embeddedos-org/.github/blob/master/STANDARDS.md)

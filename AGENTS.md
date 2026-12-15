@@ -48,3 +48,5 @@ issues and plain issue mentions do not satisfy the linked-issue policy. Follow
 [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md), and
 keep the published Wiki snapshot in [`docs/wiki/`](./docs/wiki/) synchronized
 when Wiki content changes.
+
+- Do not add GitHub Actions workflow files. This repository may only have the workflow files listed in governance/workflows.json in embeddedos-org/.github (ci.yml, pr-policy.yml, codeql.yml, scorecard.yml, scheduled.yml, release.yml, docs.yml). Add a job to one of those files; CI's workflow-guard job fails on any other file.

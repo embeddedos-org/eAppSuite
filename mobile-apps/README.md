@@ -43,7 +43,7 @@ All releases registered in `data/apps.json` and listed on the **[EoS App Store](
 
 ## CI/CD
 
-Automated via `.github/workflows/build-mobile.yml`:
+Automated via the build-mobile jobs in `.github/workflows/release.yml`:
 
 ```bash
 # Tag to release

@@ -156,9 +156,9 @@ eApps/
 ├── tests/                        # Native app tests
 │
 ├── .github/workflows/
-│   ├── deploy-marketplace.yml    # Deploy marketplace to GitHub Pages
-│   ├── release-app.yml           # Tag-based release with auto apps.json update
-│   └── ci-native.yml             # CI for native C apps
+│   ├── docs.yml                  # Deploy marketplace to GitHub Pages (and other Pages/docs jobs)
+│   ├── release.yml               # Tag-based release with auto apps.json update (and other release jobs)
+│   └── ci.yml                    # CI, including the native C apps jobs
 │
 └── docs/
     ├── architecture.md           # This file

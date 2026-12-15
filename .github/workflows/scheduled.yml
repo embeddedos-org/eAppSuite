@@ -1,0 +1,1446 @@
+name: Scheduled
+
+# Every job whose only triggers are a schedule or a manual run: the nightly
+# build, the simulation test, the EoSim sanity test, the mobile platform
+# tests, the weekly full build, and the manual release-all orchestrator.
+# governance/workflows.json in embeddedos-org/.github limits this repository
+# to a fixed set of workflow files; add a job to an existing file instead of
+# adding a file.
+#
+# This file merges nightly.yml, simulation-test.yml, eosim-sanity.yml,
+# mobile-test.yml, weekly.yml and release-all.yml. Each cron below belongs to
+# one old workflow and starts only that workflow's jobs. A manual run starts
+# the job group picked with the 'only' input; 'all' runs the five scheduled
+# groups (as if each had been started by hand) but never release-all, which
+# runs only when picked.
+#
+# release-all lives here, not in release.yml, because it calls the release
+# jobs as a reusable workflow (./.github/workflows/release.yml) and a
+# workflow cannot call itself.
+on:
+  schedule:
+    - cron: '0 2 * * *'  # nightly
+    - cron: '0 3 * * *'  # simulation-test
+    - cron: '0 4 * * *'  # eosim-sanity
+    - cron: '0 5 * * 1'  # mobile-test
+    - cron: '0 6 * * 1'  # weekly
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Job group to run (all = every scheduled group; release-all only when picked)'
+        required: true
+        type: choice
+        default: all
+        options: [all, nightly, simulation-test, eosim-sanity, mobile-test, weekly, release-all]
+      mobile_app:
+        description: 'release-all: Mobile app to build (leave empty to skip)'
+        required: false
+        type: choice
+        options: ['none', 'eride', 'esocial', 'etrack', 'etravel', 'ewallet', 'emaps']
+        default: 'none'
+      build_browser_extensions:
+        description: 'release-all: Build browser extensions'
+        required: false
+        type: boolean
+        default: true
+      build_vscode_extensions:
+        description: 'release-all: Build VS Code extensions'
+        required: false
+        type: boolean
+        default: true
+      build_cli_tools:
+        description: 'release-all: Build CLI tools'
+        required: false
+        type: boolean
+        default: true
+      build_web_apps:
+        description: 'release-all: Build and deploy web apps'
+        required: false
+        type: boolean
+        default: true
+      build_enterprise:
+        description: 'release-all: Build enterprise Docker/Helm'
+        required: false
+        type: boolean
+        default: true
+      build_desktop:
+        description: 'release-all: Build desktop apps'
+        required: false
+        type: boolean
+        default: true
+
+# Each old workflow had its own workflow-level group; a run started by one
+# cron, or a manual run of one group, uses exactly that group again.
+concurrency:
+  group: >-
+    ${{
+    (github.event.schedule == '0 2 * * *' || inputs.only == 'nightly') && format('nightly-{0}', github.ref)
+    || (github.event.schedule == '0 3 * * *' || inputs.only == 'simulation-test') && format('Simulation Test-{0}', github.ref)
+    || (github.event.schedule == '0 4 * * *' || inputs.only == 'eosim-sanity') && format('EoSim Sanity-{0}', github.ref)
+    || (github.event.schedule == '0 5 * * 1' || inputs.only == 'mobile-test') && format('Mobile Platform Tests-{0}', github.ref)
+    || (github.event.schedule == '0 6 * * 1' || inputs.only == 'weekly') && format('eApps Weekly-{0}', github.ref)
+    || inputs.only == 'release-all' && format('Release All-{0}', github.ref)
+    || format('Scheduled-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event.schedule == '0 5 * * 1' || inputs.only == 'mobile-test' }}
+
+jobs:
+  # Was nightly.yml.
+  # ── Full CI build + test across platforms ──────────────────────────
+  full-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: Linux (GCC)
+          - os: windows-latest
+            name: Windows (MSVC)
+          - os: macos-latest
+            name: macOS (Clang)
+
+    name: ${{ matrix.name }}
+    if: >-
+      (github.event.schedule == '0 2 * * *' || inputs.only == 'all' || inputs.only == 'nightly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+
+      - name: Configure
+        run: cmake -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build all modules
+        run: cmake --build build --config Release --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -C Release
+
+      - name: Generate test report
+        if: always()
+        run: ctest --test-dir build --output-junit nightly-report.xml -C Release || true
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-report-${{ matrix.os }}
+          path: nightly-report.xml
+
+  # Was nightly.yml.
+  # ── Sanitizer run ─────────────────────────────────────────────────
+  sanitizers:
+    name: ASan/UBSan
+    if: >-
+      (github.event.schedule == '0 2 * * *' || inputs.only == 'all' || inputs.only == 'nightly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build with sanitizers
+        run: |
+          cmake -B build-san \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build-san --parallel
+      - name: Run tests under sanitizers
+        run: ctest --test-dir build-san --output-on-failure
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+
+  # Was nightly.yml.
+  # ── WASM build ────────────────────────────────────────────────────
+  web-build:
+    name: Web (Emscripten)
+    if: >-
+      (github.event.schedule == '0 2 * * *' || inputs.only == 'all' || inputs.only == 'nightly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v16
+      - name: Configure
+        run: emcmake cmake -B build-web
+      - name: Build
+        run: cmake --build build-web --parallel
+
+  # Was nightly.yml.
+  # ── EoSim QEMU-based simulation ──────────────────────────────────
+  eosim-nightly:
+    name: EoSim (${{ matrix.platform }})
+    if: >-
+      (github.event.schedule == '0 2 * * *' || inputs.only == 'all' || inputs.only == 'nightly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          - stm32f4
+          - raspi4
+          - esp32
+          - nrf52
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Test ${{ matrix.platform }}
+        run: |
+          eosim doctor
+          eosim test ${{ matrix.platform }} || true
+        continue-on-error: true
+
+  # Was nightly.yml.
+  # ── SBOM generation (nightly snapshot) ────────────────────────────
+  sbom:
+    name: SBOM Generation
+    if: >-
+      (github.event.schedule == '0 2 * * *' || inputs.only == 'all' || inputs.only == 'nightly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Generate CycloneDX SBOM
+        run: |
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          UUID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "nightly-$(date +%s)")
+          cat > sbom-nightly.cdx.json << EOF
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "serialNumber": "urn:uuid:${UUID}",
+            "version": 1,
+            "metadata": {
+              "timestamp": "${TIMESTAMP}",
+              "component": {
+                "type": "application",
+                "name": "eApps",
+                "version": "nightly-$(date +%Y%m%d)",
+                "description": "EoS Application Suite (nightly snapshot)",
+                "supplier": { "name": "embeddedos-org" },
+                "licenses": [{ "license": { "id": "MIT" } }]
+              }
+            },
+            "components": [
+              { "type": "framework", "name": "LVGL", "version": "9.1.0", "purl": "pkg:github/lvgl/lvgl@v9.1.0" },
+              { "type": "library", "name": "SDL2", "version": "2.x", "purl": "pkg:generic/sdl2" }
+            ]
+          }
+          EOF
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-nightly
+          path: sbom-nightly.cdx.json
+
+  # Was nightly.yml.
+  # ── Nightly report ───────────────────────────────────────────────
+  nightly-report:
+    name: Nightly Report
+    if: >-
+      (github.event.schedule == '0 2 * * *' || inputs.only == 'all' || inputs.only == 'nightly')
+      && (always())
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: [full-build, sanitizers, web-build, eosim-nightly, sbom]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Results
+        run: |
+          echo "## Nightly Build Report — $(date -u '+%Y-%m-%d')" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Job | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-----|--------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Full build (3 OS) | ${{ needs.full-build.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Sanitizers (ASan/UBSan) | ${{ needs.sanitizers.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Web build (Emscripten) | ${{ needs.web-build.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| EoSim QEMU (7 platforms) | ${{ needs.eosim-nightly.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| SBOM generation | ${{ needs.sbom.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          FAILED=0
+          for JOB in "${{ needs.full-build.result }}" \
+                     "${{ needs.sanitizers.result }}" \
+                     "${{ needs.web-build.result }}"; do
+            if [ "$JOB" != "success" ]; then FAILED=1; fi
+          done
+          if [ "$FAILED" -eq 1 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "❌ **NIGHTLY REGRESSION DETECTED**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ **All nightly checks passed**" >> "$GITHUB_STEP_SUMMARY"
+
+  # Was simulation-test.yml.
+  # ── EoS embedded platform simulations ─────────────────────────────
+  eos-platforms:
+    name: EoS (${{ matrix.platform }})
+    if: >-
+      (github.event.schedule == '0 3 * * *' || inputs.only == 'all' || inputs.only == 'simulation-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          # Linux targets
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          # MCU targets
+          - stm32f4
+          - stm32h7
+          - stm32l4
+          - esp32
+          - esp32c3
+          - nrf52
+          - nrf5340
+          - rp2040
+          # SBC targets
+          - raspi3
+          - raspi4
+          - raspi5
+          - jetson-nano
+          - jetson-orin
+          - imx8m
+          - beaglebone
+          # FPGA / other
+          - vexpress-a9
+          - vexpress-a15
+          - versatilepb
+          - sifive_u
+          - qemu-q35
+          - ppce500
+          - mipsel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Validate platform
+        run: eosim list
+      - name: Run platform tests
+        run: |
+          eosim test ${{ matrix.platform }}
+          echo "✅ ${{ matrix.platform }}: PASSED"
+        continue-on-error: true
+
+  # Was simulation-test.yml.
+  # ── Cross-platform EoSim validation ───────────────────────────────
+  cross-platform:
+    name: Host Validate (${{ matrix.os }})
+    if: >-
+      (github.event.schedule == '0 3 * * *' || inputs.only == 'all' || inputs.only == 'simulation-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Doctor check
+        run: eosim doctor
+      - name: Validate all platforms
+        run: eosim list && eosim doctor
+      - name: List available platforms
+        run: eosim list
+
+  # Was simulation-test.yml.
+  # ── EoS OS simulation with eApps binary ──────────────────────────
+  eapps-on-eosim:
+    name: eApps on EoSim (${{ matrix.platform }})
+    if: >-
+      (github.event.schedule == '0 3 * * *' || inputs.only == 'all' || inputs.only == 'simulation-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake libsdl2-dev
+      - name: Build eApps
+        run: |
+          cmake -B build -DBUILD_TESTING=ON
+          cmake --build build -j$(nproc)
+      - name: Run unit tests
+        run: cd build && ctest --output-on-failure
+      - name: Validate EoS platform
+        run: |
+          eosim test ${{ matrix.platform }}
+          echo "✅ eApps validated on ${{ matrix.platform }}"
+        continue-on-error: true
+
+  # Was simulation-test.yml.
+  # ── Simulation gate ───────────────────────────────────────────────
+  simulation-gate:
+    name: Simulation Gate
+    if: >-
+      (github.event.schedule == '0 3 * * *' || inputs.only == 'all' || inputs.only == 'simulation-test')
+      && (always())
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    needs: [eos-platforms, cross-platform, eapps-on-eosim]
+    steps:
+      - name: Results
+        run: |
+          echo "╔══════════════════════════════════════════════════════╗"
+          echo "║         Simulation Test Results                       ║"
+          echo "╠══════════════════════════════════════════════════════╣"
+          echo "║ EoS platforms (25 targets):    ${{ needs.eos-platforms.result }}"
+          echo "║ Cross-platform validate (3 OS): ${{ needs.cross-platform.result }}"
+          echo "║ eApps on EoSim (3 targets):     ${{ needs.eapps-on-eosim.result }}"
+          echo "╚══════════════════════════════════════════════════════╝"
+          FAILED=0
+          if [ "${{ needs.cross-platform.result }}" != "success" ]; then FAILED=1; fi
+          if [ "${{ needs.eapps-on-eosim.result }}" != "success" ]; then FAILED=1; fi
+          if [ "$FAILED" -eq 1 ]; then
+            echo "❌ SIMULATION FAILURE"; exit 1
+          fi
+          if [ "${{ needs.eos-platforms.result }}" != "success" ]; then
+            echo "⚠️  Some EoS platform simulations failed (non-blocking)"
+          fi
+          echo "✅ Simulation tests passed"
+
+  # Was eosim-sanity.yml.
+  # ── Install & validate across OS × Python matrix ──────────────────
+  install-validate:
+    name: Install (${{ matrix.os }}, Py ${{ matrix.python-version }})
+    if: >-
+      (github.event.schedule == '0 4 * * *' || inputs.only == 'all' || inputs.only == 'eosim-sanity')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Verify installation
+        run: |
+          eosim --version
+          eosim list
+          eosim doctor
+      - name: Validate all platform configs
+        run: eosim list && eosim doctor
+
+  # Was eosim-sanity.yml.
+  # ── EoS platform simulation (embedded targets) ───────────────────
+  eos-simulation:
+    name: EoS Sim (${{ matrix.platform }})
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: install-validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          - stm32f4
+          - stm32h7
+          - raspi3
+          - raspi4
+          - raspi5
+          - esp32
+          - esp32c3
+          - esp32s3
+          - nrf52
+          - nrf5340
+          - nrf9160
+          - rp2040
+          - vexpress-a9
+          - sifive_u
+          - imx8m
+          - jetson-nano
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Validate ${{ matrix.platform }}
+        run: eosim list
+      - name: Test ${{ matrix.platform }}
+        run: |
+          eosim test ${{ matrix.platform }}
+          echo "✅ ${{ matrix.platform }}: PASSED"
+        continue-on-error: true
+      - name: Run platform tests
+        run: eosim test ${{ matrix.platform }} || true
+
+  # Was eosim-sanity.yml.
+  # ── Nested guest OS install tests ─────────────────────────────────
+  nested-guest-install:
+    name: Guest OS (${{ matrix.guest }})
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: install-validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - guest: Linux x86_64
+            platform: x86_64-linux
+          - guest: Linux aarch64
+            platform: arm64-linux
+          - guest: Linux riscv64
+            platform: riscv64-linux
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Boot guest and test EoSim inside
+        run: |
+          echo "=== Nested Guest: ${{ matrix.guest }} ==="
+          eosim test ${{ matrix.platform }}
+          echo "✅ ${{ matrix.guest }}: PASSED"
+        continue-on-error: true
+
+  # Was eosim-sanity.yml.
+  # ── Windows-specific EoSim sanity ─────────────────────────────────
+  windows-sanity:
+    name: Windows EoSim
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: install-validate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Test EoSim on Windows
+        run: |
+          eosim --version
+          eosim doctor
+          eosim list && eosim doctor
+          eosim list
+
+  # Was eosim-sanity.yml.
+  # ── macOS-specific EoSim sanity ───────────────────────────────────
+  macos-sanity:
+    name: macOS EoSim
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: install-validate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Test EoSim on macOS
+        run: |
+          eosim --version
+          eosim doctor
+          eosim list && eosim doctor
+          eosim list
+
+  # Was eosim-sanity.yml.
+  # ── Sanity gate ───────────────────────────────────────────────────
+  sanity-gate:
+    name: EoSim Sanity Gate
+    if: >-
+      (github.event.schedule == '0 4 * * *' || inputs.only == 'all' || inputs.only == 'eosim-sanity')
+      && (always())
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: [install-validate, eos-simulation, nested-guest-install, windows-sanity, macos-sanity]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Results
+        run: |
+          echo "╔══════════════════════════════════════════════════════╗"
+          echo "║         EoSim Sanity Results                         ║"
+          echo "╠══════════════════════════════════════════════════════╣"
+          echo "║ Install & Validate (3 OS × 3 Py): ${{ needs.install-validate.result }}"
+          echo "║ EoS Simulation (19 platforms):     ${{ needs.eos-simulation.result }}"
+          echo "║ Nested Guest Install (3 guests):   ${{ needs.nested-guest-install.result }}"
+          echo "║ Windows Sanity:                    ${{ needs.windows-sanity.result }}"
+          echo "║ macOS Sanity:                      ${{ needs.macos-sanity.result }}"
+          echo "╚══════════════════════════════════════════════════════╝"
+          if [ "${{ needs.install-validate.result }}" != "success" ]; then
+            echo "❌ Install/validate failed"; exit 1
+          fi
+          if [ "${{ needs.eos-simulation.result }}" != "success" ]; then
+            echo "⚠️  Some EoS platform simulations failed (non-blocking)"
+          fi
+          echo "✅ EoSim sanity checks passed"
+
+  # Was mobile-test.yml.
+  # KNOWN UPSTREAM FAILURE — see issue #53 (filed 2026-10-27):
+  # The Android Emulator Test job's "Setup Android SDK" step
+  # (setup-android@v3) fails with "Failed to find package 'tools'"
+  # because the upstream Android SDK package feed no longer serves
+  # the legacy 'tools' package. This is an upstream feed failure,
+  # NOT an eApps code defect. Signature seen on two consecutive
+  # scheduled runs: 39203327060 (2026-10-19) and 40273067054
+  # (2026-10-26) — same job, same step, all other jobs success.
+  # The Mobile Test Gate intentionally does not gate on this job
+  # while the upstream failure stands — see #53 for the remedy
+  # options and the closure rule. Do not "fix" this by coupling
+  # the gate to the emulator job.
+  #
+  android-cross-compile:
+    name: Android Build (${{ matrix.abi }})
+    if: >-
+      (github.event.schedule == '0 5 * * 1' || inputs.only == 'all' || inputs.only == 'mobile-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26b
+      - name: Configure for Android ${{ matrix.abi }}
+        run: |
+          cmake -B build \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=${{ matrix.abi }} \
+            -DANDROID_PLATFORM=android-26 \
+            -DEAPPS_PLATFORM_ANDROID=ON \
+            -DBUILD_TESTING=OFF
+      - name: Build all apps
+        run: cmake --build build --config Release -j$(nproc)
+      - name: Verify binaries
+        run: |
+          echo "=== Built binaries for ${{ matrix.abi }} ==="
+          # Assert every app the smoke tests will look for was actually
+          # built, so a missing app fails here, not at smoke time (#52).
+          APPS=(dice ebirds eblocks ebuffer ecal echat echess ecleaner eclock econverter ecrush efiles eftp egallery eguard ehmi emusic enote epaint epdf eplay erunner eserial esession esettings eslice essh esurfer etimer etools etunnel evideo eviewer evirustower evnc evpn eweb ezip minesweeper snake tetris)
+          missing=0
+          for app in "${APPS[@]}"; do
+            if [ ! -f "build/apps/$app/lib$app.a" ]; then
+              echo "MISSING: build/apps/$app/lib$app.a"
+              missing=$((missing+1))
+            fi
+          done
+          if [ "$missing" -gt 0 ]; then
+            echo "Android ${{ matrix.abi }}: $missing app binaries missing"
+            exit 1
+          fi
+          echo "Android ${{ matrix.abi }}: BUILD PASSED (${#APPS[@]} apps verified)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.abi }}
+          path: build/
+          retention-days: 3
+
+  # Was mobile-test.yml.
+  android-emulator-test:
+    name: Android Emulator Test
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: android-cross-compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-x86_64
+          path: build/
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Run smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          shell: bash
+          api-level: 30
+          arch: x86_64
+          script: |
+            echo "=== Android Emulator Smoke Test ==="
+            APPS=(dice ebirds eblocks ebuffer ecal echat echess ecleaner eclock econverter ecrush efiles eftp egallery eguard ehmi emusic enote epaint epdf eplay erunner eserial esession esettings eslice essh esurfer etimer etools etunnel evideo eviewer evirustower evnc evpn eweb ezip minesweeper snake tetris)
+            PASSED=0
+            FAILED=0
+            for app in "${APPS[@]}"; do
+              if [ -f "build/apps/$app/lib$app.a" ]; then
+                echo "  ✅ $app: binary exists"
+                PASSED=$((PASSED + 1))
+              else
+                echo "  ❌ $app: binary missing"
+                FAILED=$((FAILED + 1))
+              fi
+            done
+            echo ""
+            echo "Results: $PASSED passed, $FAILED failed out of ${#APPS[@]} apps"
+            if [ $FAILED -gt 0 ]; then exit 1; fi
+
+  # Was mobile-test.yml.
+  ios-cross-compile:
+    name: iOS Build
+    if: >-
+      (github.event.schedule == '0 5 * * 1' || inputs.only == 'all' || inputs.only == 'mobile-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure for iOS
+        run: |
+          cmake -B build \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DEAPPS_PLATFORM_IOS=ON \
+            -DBUILD_TESTING=OFF
+      - name: Build all apps
+        run: cmake --build build --config Release -j$(sysctl -n hw.ncpu)
+      - name: Verify binaries
+        run: |
+          echo "=== Built binaries for iOS arm64 ==="
+          # Same assertion as the Android build: fail here, not at smoke
+          # time, when an app in the smoke list produced no binary (#52).
+          APPS=(dice ebirds eblocks ebuffer ecal echat echess ecleaner eclock econverter ecrush efiles eftp egallery eguard ehmi emusic enote epaint epdf eplay erunner eserial esession esettings eslice essh esurfer etimer etools etunnel evideo eviewer evirustower evnc evpn eweb ezip minesweeper snake tetris)
+          missing=0
+          for app in "${APPS[@]}"; do
+            if [ ! -f "build/apps/$app/lib$app.a" ]; then
+              echo "MISSING: build/apps/$app/lib$app.a"
+              missing=$((missing+1))
+            fi
+          done
+          if [ "$missing" -gt 0 ]; then
+            echo "iOS arm64: $missing app binaries missing"
+            exit 1
+          fi
+          echo "iOS arm64: BUILD PASSED (${#APPS[@]} apps verified)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64
+          path: build/
+          retention-days: 3
+
+  # Was mobile-test.yml.
+  ios-simulator-test:
+    name: iOS Simulator Test
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: ios-cross-compile
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-arm64
+          path: build/
+      - name: Run smoke tests
+        run: |
+          echo "=== iOS Simulator Smoke Test ==="
+          APPS=(dice ebirds eblocks ebuffer ecal echat echess ecleaner eclock econverter ecrush efiles eftp egallery eguard ehmi emusic enote epaint epdf eplay erunner eserial esession esettings eslice essh esurfer etimer etools etunnel evideo eviewer evirustower evnc evpn eweb ezip minesweeper snake tetris)
+          PASSED=0
+          FAILED=0
+          for app in "${APPS[@]}"; do
+            if [ -f "build/apps/$app/lib$app.a" ]; then
+              echo "  ✅ $app: binary exists"
+              PASSED=$((PASSED + 1))
+            else
+              echo "  ❌ $app: binary missing"
+              FAILED=$((FAILED + 1))
+            fi
+          done
+          echo ""
+          echo "Results: $PASSED passed, $FAILED failed out of ${#APPS[@]} apps"
+          if [ $FAILED -gt 0 ]; then exit 1; fi
+
+  # Was mobile-test.yml.
+  tv-cross-compile:
+    name: TV Build (${{ matrix.target }})
+    if: >-
+      (github.event.schedule == '0 5 * * 1' || inputs.only == 'all' || inputs.only == 'mobile-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [android-tv, linux-tv]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Android NDK
+        if: matrix.target == 'android-tv'
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26b
+      - name: Configure for ${{ matrix.target }}
+        run: |
+          if [ "${{ matrix.target }}" = "android-tv" ]; then
+            cmake -B build \
+              -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-26 \
+              -DEAPPS_PLATFORM_TV=ON \
+              -DBUILD_TESTING=OFF
+          else
+            cmake -B build \
+              -DEAPPS_PLATFORM_TV=ON \
+              -DBUILD_TESTING=ON
+          fi
+      - name: Build
+        run: cmake --build build --config Release -j$(nproc)
+      - name: Test
+        if: matrix.target == 'linux-tv'
+        run: ctest --test-dir build --output-on-failure -C Release
+      - name: Verify
+        run: |
+          echo "=== ${{ matrix.target }} build complete ==="
+          find build -name "*.a" -o -name "*.so" | wc -l
+          echo "${{ matrix.target }}: BUILD PASSED"
+
+  # Was mobile-test.yml.
+  eosim-mobile-validation:
+    name: EoSim Mobile Platform Validation
+    if: >-
+      (github.event.schedule == '0 5 * * 1' || inputs.only == 'all' || inputs.only == 'mobile-test')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Validate mobile platforms
+        run: |
+          echo "=== EoSim Mobile Platform Validation ==="
+          eosim list
+          for platform in android-arm64 android-x86 ios-arm64 android-tv tizen-tv webos-tv; do
+            echo -n "  $platform: "
+            if eosim list 2>&1 | grep -q "$platform"; then
+              echo "✅ registered"
+            else
+              echo "⚠️ not yet registered (will be added)"
+            fi
+          done
+          eosim doctor
+
+  # Was mobile-test.yml.
+  mobile-gate:
+    name: Mobile Test Gate
+    if: >-
+      (github.event.schedule == '0 5 * * 1' || inputs.only == 'all' || inputs.only == 'mobile-test')
+      && (always())
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    needs: [android-cross-compile, android-emulator-test, ios-cross-compile, ios-simulator-test, tv-cross-compile, eosim-mobile-validation]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Results
+        run: |
+          echo "════════════════════════════════════════════"
+          echo "  Mobile Platform Test Results"
+          echo "════════════════════════════════════════════"
+          echo "Android Cross-Compile (3 ABIs):  ${{ needs.android-cross-compile.result }}"
+          echo "Android Emulator Test:           ${{ needs.android-emulator-test.result }}"
+          echo "iOS Cross-Compile:               ${{ needs.ios-cross-compile.result }}"
+          echo "iOS Simulator Test:              ${{ needs.ios-simulator-test.result }}"
+          echo "TV Cross-Compile (2 targets):    ${{ needs.tv-cross-compile.result }}"
+          echo "EoSim Mobile Validation:         ${{ needs.eosim-mobile-validation.result }}"
+          echo "════════════════════════════════════════════"
+          FAILED=0
+          for result in "${{ needs.android-cross-compile.result }}" \
+                        "${{ needs.ios-cross-compile.result }}" \
+                        "${{ needs.tv-cross-compile.result }}"; do
+            if [ "$result" != "success" ]; then FAILED=1; fi
+          done
+          if [ "$FAILED" -eq 1 ]; then
+            echo "❌ Mobile platform tests failed"
+            exit 1
+          fi
+          echo "✅ All mobile platform tests passed"
+
+  # Was weekly.yml.
+  # ── CMake/C comprehensive build + test ────────────────────────────
+  native-full:
+    name: Native Full (${{ matrix.os }})
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install SDL2 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake libsdl2-dev
+
+      - name: Install SDL2 (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake sdl2
+
+      - name: Configure (all features + tests + standalone)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DEAPPS_BUILD_STANDALONE=ON
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: cd build && ctest -C Release --output-on-failure
+
+  # Was weekly.yml.
+  # ── Category isolation builds (verify no cross-contamination) ─────
+  category-isolation:
+    name: Category ${{ matrix.category }}
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - category: productivity
+            flags: "-DEAPPS_BUILD_PRODUCTIVITY=ON -DEAPPS_BUILD_MEDIA=OFF -DEAPPS_BUILD_GAMES=OFF -DEAPPS_BUILD_CONNECTIVITY=OFF -DEAPPS_BUILD_SECURITY=OFF -DEAPPS_BUILD_WEB=OFF -DEAPPS_BUILD_SUITE=OFF"
+          - category: media
+            flags: "-DEAPPS_BUILD_PRODUCTIVITY=OFF -DEAPPS_BUILD_MEDIA=ON -DEAPPS_BUILD_GAMES=OFF -DEAPPS_BUILD_CONNECTIVITY=OFF -DEAPPS_BUILD_SECURITY=OFF -DEAPPS_BUILD_WEB=OFF -DEAPPS_BUILD_SUITE=OFF"
+          - category: games
+            flags: "-DEAPPS_BUILD_PRODUCTIVITY=OFF -DEAPPS_BUILD_MEDIA=OFF -DEAPPS_BUILD_GAMES=ON -DEAPPS_BUILD_CONNECTIVITY=OFF -DEAPPS_BUILD_SECURITY=OFF -DEAPPS_BUILD_WEB=OFF -DEAPPS_BUILD_SUITE=OFF"
+          - category: connectivity
+            flags: "-DEAPPS_BUILD_PRODUCTIVITY=OFF -DEAPPS_BUILD_MEDIA=OFF -DEAPPS_BUILD_GAMES=OFF -DEAPPS_BUILD_CONNECTIVITY=ON -DEAPPS_BUILD_SECURITY=OFF -DEAPPS_BUILD_WEB=OFF -DEAPPS_BUILD_SUITE=OFF"
+          - category: security
+            flags: "-DEAPPS_BUILD_PRODUCTIVITY=OFF -DEAPPS_BUILD_MEDIA=OFF -DEAPPS_BUILD_GAMES=OFF -DEAPPS_BUILD_CONNECTIVITY=OFF -DEAPPS_BUILD_SECURITY=ON -DEAPPS_BUILD_WEB=OFF -DEAPPS_BUILD_SUITE=OFF"
+          - category: web
+            flags: "-DEAPPS_BUILD_PRODUCTIVITY=OFF -DEAPPS_BUILD_MEDIA=OFF -DEAPPS_BUILD_GAMES=OFF -DEAPPS_BUILD_CONNECTIVITY=OFF -DEAPPS_BUILD_SECURITY=OFF -DEAPPS_BUILD_WEB=ON -DEAPPS_BUILD_SUITE=OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake libsdl2-dev
+      - name: Configure
+        run: cmake -B build ${{ matrix.flags }}
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+  # Was weekly.yml.
+  # ── EoS cross-compilation (all architectures) ─────────────────────
+  eos-cross-full:
+    name: EoS Cross (${{ matrix.arch }})
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            pkg: gcc-aarch64-linux-gnu
+            cc: aarch64-linux-gnu-gcc
+          - arch: arm-hf
+            pkg: gcc-arm-linux-gnueabihf
+            cc: arm-linux-gnueabihf-gcc
+          - arch: riscv64
+            pkg: gcc-riscv64-linux-gnu
+            cc: riscv64-linux-gnu-gcc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y cmake ${{ matrix.pkg }}
+      - name: Configure
+        run: cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/eos.cmake -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+  # Was weekly.yml.
+  # ── WASM build ────────────────────────────────────────────────────
+  wasm-build:
+    name: WASM (Emscripten)
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: "3.1.51"
+      - name: Configure
+        run: cmake -B build-web -DCMAKE_TOOLCHAIN_FILE=cmake/emscripten.cmake
+      - name: Build
+        run: cmake --build build-web -j$(nproc)
+
+  # Was weekly.yml.
+  # ── EoSim comprehensive platform regression ──────────────────────
+  eosim-full:
+    name: EoSim (${{ matrix.platform }})
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          - stm32f4
+          - stm32h7
+          - raspi3
+          - raspi4
+          - raspi5
+          - esp32
+          - esp32c3
+          - esp32s3
+          - nrf52
+          - nrf5340
+          - nrf9160
+          - rp2040
+          - vexpress-a9
+          - vexpress-a15
+          - versatilepb
+          - sifive_u
+          - imx8m
+          - jetson-nano
+          - jetson-orin
+          - ppce500
+          - mipsel
+          - qemu-q35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: ${{ env.EOSIM_VERSION }}
+      - name: Validate
+        run: eosim list
+      - name: Test
+        run: eosim test ${{ matrix.platform }}
+        continue-on-error: true
+
+  # Was weekly.yml.
+  # ── Gradle / KMP build ───────────────────────────────────────────
+  gradle-build:
+    name: Gradle ${{ matrix.os }}
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        run: ./gradlew build
+        continue-on-error: true
+      - name: Test
+        run: ./gradlew test
+        continue-on-error: true
+
+  # Was weekly.yml.
+  # ── Dependency audit ──────────────────────────────────────────────
+  dependency-audit:
+    name: Dependency Audit
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Check LVGL submodule
+        run: |
+          if [ -f "extern/lvgl/CMakeLists.txt" ]; then
+            echo "✅ LVGL submodule present"
+            cd extern/lvgl && git log --oneline -5
+          else
+            echo "⚠️  LVGL submodule missing — stub target will be used"
+          fi
+      - name: Check cmake toolchain files
+        run: |
+          for TC in cmake/eos.cmake cmake/linux.cmake cmake/windows.cmake cmake/emscripten.cmake; do
+            if [ -f "$TC" ]; then
+              echo "✅ $TC"
+            else
+              echo "❌ Missing: $TC"; exit 1
+            fi
+          done
+
+  # Was weekly.yml.
+  # ── Weekly report ─────────────────────────────────────────────────
+  report:
+    name: Weekly Report
+    if: >-
+      (github.event.schedule == '0 6 * * 1' || inputs.only == 'all' || inputs.only == 'weekly')
+      && (always())
+    permissions:
+      contents: read
+    env:
+      EOSIM_VERSION: "3.0.2"
+    runs-on: ubuntu-latest
+    needs: [native-full, category-isolation, eos-cross-full, wasm-build, eosim-full, gradle-build, dependency-audit]
+    steps:
+      - name: Results
+        run: |
+          echo "╔════════════════════════════════════════════════════════╗"
+          echo "║     eApps Weekly Report — $(date -u '+%Y-%m-%d')              ║"
+          echo "╠════════════════════════════════════════════════════════╣"
+          echo "║ Native builds (3 OS):         ${{ needs.native-full.result }}"
+          echo "║ Category isolation (6 cats):   ${{ needs.category-isolation.result }}"
+          echo "║ EoS cross-compile (3 arch):    ${{ needs.eos-cross-full.result }}"
+          echo "║ WASM build:                    ${{ needs.wasm-build.result }}"
+          echo "║ EoSim simulation (25 plats):   ${{ needs.eosim-full.result }}"
+          echo "║ Gradle builds (3 OS):          ${{ needs.gradle-build.result }}"
+          echo "║ Dependency audit:              ${{ needs.dependency-audit.result }}"
+          echo "╚════════════════════════════════════════════════════════╝"
+          FAILED=0
+          for JOB in "${{ needs.native-full.result }}" \
+                     "${{ needs.eos-cross-full.result }}" \
+                     "${{ needs.wasm-build.result }}" \
+                     "${{ needs.dependency-audit.result }}"; do
+            if [ "$JOB" != "success" ]; then FAILED=1; fi
+          done
+          if [ "$FAILED" -eq 1 ]; then
+            echo "❌ WEEKLY FAILURE — core jobs failed"
+            exit 1
+          fi
+          echo "✅ Weekly checks passed"
+
+  # Was release-all.yml.
+  # The build-* workflows it called are now job groups in release.yml
+  # (and docs.yml for the web apps), selected with the `only` input.
+  mobile:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.mobile_app != 'none')
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      only: build-mobile
+      mobile_app: ${{ inputs.mobile_app }}
+    secrets: inherit
+
+  # Was release-all.yml.
+  browser-extensions:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.build_browser_extensions)
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      only: build-browser-extensions
+    secrets: inherit
+
+  # Was release-all.yml.
+  vscode-extensions:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.build_vscode_extensions)
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      only: build-vscode-extension
+    secrets: inherit
+
+  # Was release-all.yml.
+  cli-tools:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.build_cli_tools)
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      only: build-cli-tools
+    secrets: inherit
+
+  # Was release-all.yml.
+  web-apps:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.build_web_apps)
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+      pull-requests: read
+    uses: ./.github/workflows/docs.yml
+    with:
+      only: build-web-apps
+    secrets: inherit
+
+  # Was release-all.yml.
+  enterprise:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.build_enterprise)
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      only: build-enterprise
+    secrets: inherit
+
+  # Was release-all.yml.
+  desktop:
+    if: >-
+      inputs.only == 'release-all'
+      && (inputs.build_desktop)
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      only: build-desktop
+    secrets: inherit
+
+  # Was release-all.yml.
+  summary:
+    if: >-
+      inputs.only == 'release-all'
+      && (always())
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      packages: write
+    needs: [mobile, browser-extensions, vscode-extensions, cli-tools, web-apps, enterprise, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Release summary
+        run: |
+          echo "## Release All Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Workflow | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|----------|--------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Mobile (${{ inputs.mobile_app }}) | ${{ needs.mobile.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Browser Extensions | ${{ needs.browser-extensions.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| VS Code Extensions | ${{ needs.vscode-extensions.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| CLI Tools | ${{ needs.cli-tools.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Web Apps | ${{ needs.web-apps.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Enterprise | ${{ needs.enterprise.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Desktop | ${{ needs.desktop.result || 'skipped' }} |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check for failures
+        run: |
+          FAILED=false
+          for result in \
+            "${{ needs.mobile.result }}" \
+            "${{ needs.browser-extensions.result }}" \
+            "${{ needs.vscode-extensions.result }}" \
+            "${{ needs.cli-tools.result }}" \
+            "${{ needs.web-apps.result }}" \
+            "${{ needs.enterprise.result }}" \
+            "${{ needs.desktop.result }}"; do
+            if [ "$result" = "failure" ]; then
+              FAILED=true
+            fi
+          done
+          if [ "$FAILED" = "true" ]; then
+            echo "::error::One or more workflows failed. Check individual workflow runs for details."
+            exit 1
+          fi
+          echo "All enabled workflows completed successfully!"
