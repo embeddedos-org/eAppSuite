@@ -230,6 +230,23 @@ CASES = {
         ],
         ["rect #ff0000 box=20,20,80x70"],
     ),
+    # A drag can end with no further pointer move, so the resize is the last
+    # chance to put the shape back on the refreshed snapshot.
+    "a shape released right after a resize is kept": (
+        [
+            ["tool", "rect"],
+            ["down", [20, 20]],
+            ["move", [200, 180]],
+            ["resize", 800, 500],
+            ["up", [200, 180]],
+        ],
+        ["rect #ff0000 box=20,20,180x160"],
+    ),
+    # Clear while the canvas is zero-sized only fills a zero-sized bitmap.
+    "clearing while the window is collapsed sticks": (
+        [["drag", [10, 10], [50, 60]], ["resize", 0, 0], ["clear"], ["resize", 800, 500]],
+        [],
+    ),
     # unchanged behaviour
     "new page is blank": ([], []),
     "stroke without a resize": (

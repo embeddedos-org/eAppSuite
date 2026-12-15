@@ -16,7 +16,12 @@
   the page kept the pre-resize snapshot, so a pen stroke lost the segment across the resize (a
   247 px gap, measured) and an abandoned rectangle preview was left behind (4000 inked pixels
   where the finished drawing has 1440). The stroke now restarts from the last point and the
-  preview is taken off before the canvas is resized.
+  preview is taken off before the canvas is resized, and redrawn on the refreshed snapshot so a
+  drag released without a further pointer move still keeps its shape.
+- Clear sticks in the ePaint web app when the window is collapsed to nothing. The handler fills
+  the canvas, which is zero-sized at that point, while the picture kept for the next resize was
+  left alone, so widening the window brought the cleared drawing back. Clear now drops that copy
+  too.
 - The Tetris web app starts when the page loads. `start()` called an `update()` function that
   did not exist, so it stopped with `ReferenceError: update is not defined` before it started the
   drop timer: pieces never fell, and the same happened when the game restarted after game over.
