@@ -39,3 +39,6 @@ docs/                   @embeddedos-org/eapps-maintainers
 
 # Security policy
 SECURITY.md             @embeddedos-org/eapps-security
+
+# GitHub Actions workflow files (org allowlist: governance/workflows.json in embeddedos-org/.github)
+/.github/workflows/  @srpatcha

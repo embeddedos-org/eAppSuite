@@ -934,19 +934,19 @@ Auto-update via JSON manifest:
 
 ## 14.1 Overview
 
-eApps uses 7 GitHub Actions workflows for automated build, test, package, sign, release, and deployment.
+eApps keeps its GitHub Actions jobs for automated build, test, package, sign, release, and deployment in 7 workflow files (`ci.yml`, `pr-policy.yml`, `codeql.yml`, `scorecard.yml`, `scheduled.yml`, `release.yml`, `docs.yml`), the set the organization allows.
 
 ## 14.2 Workflows
 
 | Workflow | File | Trigger | Output |
 |---|---|---|---|
-| **Browser Extensions** | `build-browser-extensions.yml` | Tag `eoffice-chrome-v*` / `eoffice-firefox-v*` | `.zip` `.xpi` + auto-update manifests |
-| **VS Code Extension** | `build-vscode-extension.yml` | Tag `eoffice-vscode-v*` | `.vsix` + optional Marketplace publish |
-| **Mobile Apps** | `build-mobile.yml` | Tag `eride-v*` / `esocial-v*` / etc. | `.apk` `.aab` + iOS TestFlight |
-| **Desktop Apps** | `build-desktop.yml` | Tag `eoffice-desktop-v*` / `eostudio-v*` / `eosim-v*` / `ebrowser-v*` | `.exe` `.dmg` `.AppImage` + Docker |
-| **Native CI** | `ci-native.yml` | Push to `apps/` `core/` `cmake/` | Linux + Windows + WASM builds |
-| **Generic Release** | `release-app.yml` | Tag `*-v*` | GitHub Release + apps.json update |
-| **Deploy Store** | `deploy-marketplace.yml` | Push to `index.html` `css/` `js/` `data/` | GitHub Pages deployment |
+| **Browser Extensions** | `release.yml` (browser-extension jobs) | Tag `eoffice-chrome-v*` / `eoffice-firefox-v*` | `.zip` `.xpi` + auto-update manifests |
+| **VS Code Extension** | `release.yml` (VS Code jobs) | Tag `eoffice-vscode-v*` | `.vsix` + optional Marketplace publish |
+| **Mobile Apps** | `release.yml` (mobile jobs) | Tag `eride-v*` / `esocial-v*` / etc. | `.apk` `.aab` + iOS TestFlight |
+| **Desktop Apps** | `release.yml` (desktop jobs) | Tag `eoffice-desktop-v*` / `eostudio-v*` / `eosim-v*` / `ebrowser-v*` | `.exe` `.dmg` `.AppImage` + Docker |
+| **Native CI** | `ci.yml` (native-apps jobs) | Push to `apps/` `core/` `cmake/` | Linux + Windows + WASM builds |
+| **Generic Release** | `release.yml` (per-app release jobs) | Tag `*-v*` | GitHub Release + apps.json update |
+| **Deploy Store** | `docs.yml` (marketplace deploy job) | Push to `index.html` `css/` `js/` `data/` | GitHub Pages deployment |
 
 ## 14.3 CI/CD Data Flow
 
@@ -1395,7 +1395,7 @@ To add a new application to eApps:
 1. Create the app directory in the appropriate category folder
 2. Implement the application following the standard structure
 3. Add the app entry to `data/apps.json`
-4. Add CI/CD workflow for the app (or use `release-app.yml`)
+4. Add CI/CD jobs for the app to an existing workflow file such as `release.yml` (or rely on its generic per-app release jobs, which run for any `*-v*` tag)
 5. Create a tag to trigger the first release
 6. Verify the app appears in the store
 

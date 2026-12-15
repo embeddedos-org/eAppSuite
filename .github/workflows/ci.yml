@@ -1,24 +1,133 @@
 name: CI
 
+# Every push and pull-request check for this repository: catalog validation,
+# web-app regression tests, native builds and ctest, per-category builds,
+# sanitizers, the JS/TS lane, the native-apps CI, the cross-repository
+# dispatch after a push, and the workflow allowlist guard.
+# governance/workflows.json in embeddedos-org/.github limits this repository
+# to a fixed set of workflow files; add a job to an existing file instead of
+# adding a file.
+#
+# This file merges the old ci.yml, ci-native.yml and cross-repo-dispatch.yml.
+# Each job keeps the events it had:
+#   validate-apps, build, build-categories, sanitize, js-ts-lane (ci.yml):
+#     push to main/master/develop, pull requests into main/master, manual
+#     runs, repository_dispatch dependency-update.
+#   build-linux, build-windows, build-web (ci-native.yml): push to main
+#     changing apps/, core/, cmake/, port/ or CMakeLists.txt; pull requests
+#     into main changing apps/, core/, cmake/ or port/.
+#   dispatch (cross-repo-dispatch.yml): push to master/main.
+# A workflow has one `paths:` list, so the ci-native path filters are applied
+# by the 'changes' job.
+#
+# Pull requests get CI/CD only after review. On a pull request only the
+# workflow guard runs until the pull request has an approving review from a
+# maintainer or a trusted review bot; the approval itself
+# (pull_request_review) then starts the CI/CD jobs, and later pushes to an
+# approved pull request run them again. Push, manual and repository_dispatch
+# runs are not gated.
 on:
-  workflow_dispatch:
-  repository_dispatch:
-    types: [dependency-update]
   push:
     branches: [main, master, develop]
   pull_request:
     branches: [main, master]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+  workflow_dispatch:
+  repository_dispatch:
+    types: [dependency-update]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+# All three source files had exactly this workflow-level permissions block.
 permissions:
   contents: read
 
+# No workflow-level concurrency: the three source files disagreed. ci.yml and
+# ci-native.yml each had one group per ref with cancel-in-progress (also on
+# push), cross-repo-dispatch.yml had none, so every push to master/main sent
+# its dispatch. Each CI job below carries its source's group instead (per
+# job, so that jobs of one run never cancel each other); 'dispatch' has none.
+# A review that is not an approval starts a run whose jobs all skip; its
+# groups get a suffix of their own so it never cancels a CI run in progress.
+
 jobs:
+  # CI/CD gate: 'true' for every non-pull-request event, and for a pull
+  # request with an approving review (reusable-approval-gate.yml in
+  # embeddedos-org/.github).
+  approval:
+    if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
+    # The gate reads the pull request's reviews; a called workflow cannot
+    # have more permissions than its caller grants.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: embeddedos-org/.github/.github/workflows/reusable-approval-gate.yml@master
+
+  # Path filters for the ci-native jobs. A workflow has one `paths:` list, so
+  # per-job filters are computed here from the commit range instead.
+  # Pushes with no usable `before` commit, and other events, select every
+  # path (the jobs below still check the event and branch).
+  changes:
+    name: Detect changed paths
+    needs: approval
+    if: needs.approval.outputs.approved == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.diff.outputs.native }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          all=false
+          range=""
+          case "$EVENT" in
+            pull_request|pull_request_review) range="HEAD^1..HEAD" ;;
+            push)
+              if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                all=true
+              else
+                range="$BEFORE..$GITHUB_SHA"
+              fi ;;
+            *) all=true ;;
+          esac
+          changed() {
+            if $all; then echo true; return; fi
+            if [ -n "$(git diff --name-only "$range" -- "$@")" ]; then echo true; else echo false; fi
+          }
+          # ci-native.yml listed CMakeLists.txt for pushes only.
+          if [ "$EVENT" = push ]; then
+            native=$(changed ':(glob)apps/**' ':(glob)core/**' ':(glob)cmake/**' ':(glob)port/**' ':(glob)CMakeLists.txt')
+          else
+            native=$(changed ':(glob)apps/**' ':(glob)core/**' ':(glob)cmake/**' ':(glob)port/**')
+          fi
+          echo "native=$native" | tee -a "$GITHUB_OUTPUT"
+
+  # Allowlist check for .github/workflows/. Runs on every push and pull
+  # request, approved or not; not again for a review.
+  workflow-guard:
+    uses: embeddedos-org/.github/.github/workflows/reusable-workflow-guard.yml@master
+
+  # Was ci.yml.
+  # Ran on push to main/master/develop, pull requests into main/master,
+  # manual runs and repository_dispatch dependency-update.
   validate-apps:
     name: Validate apps.json
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["main","master"]'), github.event.pull_request.base.ref))
+    # ci.yml group (CI-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI-${{ github.ref }}-validate-apps${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,8 +169,18 @@ jobs:
         run: python3 -m pytest tests/test_tetris_web.py -v
       - name: ePaint web-app regression tests
         run: python3 -m pytest tests/test_epaint_web.py -v
+
+  # Was ci.yml.
   build:
     name: Native (${{ matrix.os }})
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["main","master"]'), github.event.pull_request.base.ref))
+    # ci.yml group (CI-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI-${{ github.ref }}-build-${{ matrix.os }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -84,8 +203,17 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -C Release
 
+  # Was ci.yml.
   build-categories:
     name: Category (${{ matrix.category }})
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["main","master"]'), github.event.pull_request.base.ref))
+    # ci.yml group (CI-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI-${{ github.ref }}-build-categories-${{ matrix.category }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -114,8 +242,17 @@ jobs:
           cmake -B build ${{ matrix.flags }} -DEAPPS_BUILD_SUITE=OFF
           cmake --build build --parallel
 
+  # Was ci.yml.
   sanitize:
     name: Sanitizers
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["main","master"]'), github.event.pull_request.base.ref))
+    # ci.yml group (CI-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI-${{ github.ref }}-sanitize${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -134,8 +271,17 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
 
+  # Was ci.yml.
   js-ts-lane:
     name: JS/TS lane (web-apps + browser-extensions + desktop-apps)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["main","master"]'), github.event.pull_request.base.ref))
+    # ci.yml group (CI-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI-${{ github.ref }}-js-ts-lane${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -222,3 +368,118 @@ jobs:
           else
             echo "::notice::No desktop-apps/ directory"
           fi
+
+  # Was ci-native.yml.
+  # Ran on push to main and pull requests into main, path-filtered.
+  build-linux:
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && github.event.pull_request.base.ref == 'main'))
+      && needs.changes.outputs.native == 'true'
+    # ci-native.yml group (CI — Native Apps-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI — Native Apps-${{ github.ref }}-build-linux${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+      - name: Run tests
+        run: cd build && ctest --output-on-failure
+
+  # Was ci-native.yml.
+  build-windows:
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && github.event.pull_request.base.ref == 'main'))
+      && needs.changes.outputs.native == 'true'
+    # ci-native.yml group (CI — Native Apps-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI — Native Apps-${{ github.ref }}-build-windows${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build
+        run: |
+          cmake -B build
+          cmake --build build --config Release
+      - name: Run tests
+        run: cd build && ctest -C Release --output-on-failure
+
+  # Was ci-native.yml.
+  build-web:
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && github.event.pull_request.base.ref == 'main'))
+      && needs.changes.outputs.native == 'true'
+    # ci-native.yml group (CI — Native Apps-<ref>, cancel-in-progress), per job.
+    concurrency:
+      group: CI — Native Apps-${{ github.ref }}-build-web${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: mymindstorm/setup-emsdk@v16
+      - name: Build WASM
+        run: |
+          cmake -B build-web -DCMAKE_TOOLCHAIN_FILE=cmake/emscripten.cmake
+          cmake --build build-web
+
+  # Was cross-repo-dispatch.yml (push to master/main).
+  dispatch:
+    name: Notify Dependent Repos
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && github.event_name == 'push'
+      && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger EoSim CI
+        uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          repository: embeddedos-org/eosim
+          event-type: dependency-update
+          client-payload: '{"repo": "eApps", "ref": "${{ github.ref }}", "sha": "${{ github.sha }}"}'
+        continue-on-error: true
+
+      - name: Trigger ebuild CI
+        uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          repository: embeddedos-org/ebuild
+          event-type: dependency-update
+          client-payload: '{"repo": "eApps", "ref": "${{ github.ref }}", "sha": "${{ github.sha }}"}'
+        continue-on-error: true
+
+      - name: Trigger eos CI
+        uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          repository: embeddedos-org/eos
+          event-type: dependency-update
+          client-payload: '{"repo": "eApps", "ref": "${{ github.ref }}", "sha": "${{ github.sha }}"}'
+        continue-on-error: true
+
+      - name: Summary
+        run: |
+          echo "✅ Cross-repo dispatch sent to: eosim, ebuild, eos"
+          echo "Source: eApps @ ${{ github.sha }}"

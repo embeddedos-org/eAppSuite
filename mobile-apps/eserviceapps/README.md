@@ -42,7 +42,7 @@ All service endpoints and versions registered in `data/apps.json` and listed on 
 
 - **Firebase backend:** Deploy via `firebase deploy`
 - **eOffice Server:** Docker build/push via CI
-- **Mobile apps:** See `.github/workflows/build-mobile.yml`
+- **Mobile apps:** See the build-mobile jobs in `.github/workflows/release.yml`
 
 ```bash
 # Tag to release mobile apps

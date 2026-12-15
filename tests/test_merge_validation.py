@@ -540,19 +540,32 @@ class TestSharedCode(unittest.TestCase):
         self.assertTrue(file_exists("shared/README.md"))
 
 
+def workflow_has_job(file_name, job_id):
+    """True when .github/workflows/<file_name> defines the job <job_id>."""
+    path = os.path.join(EAPPS_ROOT, ".github", "workflows", file_name)
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8") as f:
+        return any(line.rstrip() == f"  {job_id}:" for line in f)
+
+
 class TestCICD(unittest.TestCase):
-    """Validate CI/CD workflows exist."""
+    """Validate CI/CD workflow jobs exist.
+
+    The jobs of deploy-marketplace.yml, release-app.yml and ci-native.yml now
+    live in docs.yml, release.yml and ci.yml (org workflow-file allowlist).
+    """
 
     def test_deploy_marketplace_workflow(self):
-        self.assertTrue(
-            file_exists(".github/workflows/deploy-marketplace.yml")
-        )
+        self.assertTrue(workflow_has_job("docs.yml", "deploy"))
 
     def test_release_app_workflow(self):
-        self.assertTrue(file_exists(".github/workflows/release-app.yml"))
+        for job in ("parse-tag", "create-release", "update-catalog"):
+            self.assertTrue(workflow_has_job("release.yml", job), job)
 
     def test_ci_native_workflow(self):
-        self.assertTrue(file_exists(".github/workflows/ci-native.yml"))
+        for job in ("build-linux", "build-windows", "build-web"):
+            self.assertTrue(workflow_has_job("ci.yml", job), job)
 
 
 class TestNativeAppsIntact(unittest.TestCase):

@@ -1,21 +1,277 @@
 name: Release
 
+# Tag-, release- and manual-release jobs for this repository: the vX.Y.Z
+# release, the per-app release (any *-v* tag), the suite release, the
+# release-branch sync, the stable release, the native release, the suite
+# installers, and the per-category builds for desktop, mobile, browser
+# extensions, the VS Code extension, CLI tools and enterprise images.
+# governance/workflows.json in embeddedos-org/.github limits this repository
+# to a fixed set of workflow files; add a job to an existing file instead of
+# adding a file.
+#
+# This file merges release.yml, release-app.yml, release-suite.yml,
+# sync-release-branch.yml, stable-release.yml, release-native.yml,
+# release-suite-installers.yml, build-desktop.yml, build-mobile.yml,
+# build-browser-extensions.yml, build-vscode-extension.yml,
+# build-cli-tools.yml and build-enterprise.yml. Each old workflow is a job
+# group here and keeps the events it had:
+#   * a tag push starts every group whose old tag patterns match the tag (the
+#     'changes' job matches them; one tag can start several groups, as it
+#     started several workflows before);
+#   * a push to master changing extensions/browser/ or browser-extensions/
+#     starts the browser-extension group, and one changing extensions/vscode/
+#     starts the VS Code group (path filters are not evaluated for tag
+#     pushes, so every tag above still starts its groups);
+#   * a manual run starts the one group picked with the 'only' input (the old
+#     inputs carry the group name as prefix, except `version`, which
+#     release-suite-installers and stable-release share; their required
+#     inputs are checked by the 'changes' job);
+#   * workflow_call (from scheduled.yml, the old release-all.yml) starts the
+#     group named in 'only', as calling the old build-*.yml file did.
+#
+# The source files had different permissions and env, so each job carries
+# its source's block. Job ids that two source files shared are prefixed with
+# the group name.
 on:
   push:
+    branches: [master]
     tags:
-      - "v*.*.*"
+      # build-browser-extensions.yml
+      - 'eoffice-chrome-v*'
+      - 'eoffice-firefox-v*'
+      - 'eoffice-safari-v*'
+      - 'eos-ext-*-v*'
+      # build-cli-tools.yml
+      - 'eos-cli-v*'
+      - 'eos-*-cli-v*'
+      # build-desktop.yml
+      - 'eoffice-desktop-v*'
+      - 'eostudio-v*'
+      - 'eosim-v*'
+      - 'ebrowser-v*'
+      # build-enterprise.yml
+      - 'enterprise-*-v*'
+      # build-mobile.yml
+      - 'eride-v*'
+      - 'esocial-v*'
+      - 'etrack-v*'
+      - 'etravel-v*'
+      - 'ewallet-v*'
+      # build-vscode-extension.yml
+      - 'eoffice-vscode-v*'
+      # release-app.yml (e.g. eoffice-desktop-v1.0.0, ebrowser-v1.2.0, eride-v2.0.0)
+      - '*-v*'
+      # release.yml, release-suite.yml
+      - 'v*.*.*'
+      # sync-release-branch.yml
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+    # Branch pushes: build-browser-extensions.yml and build-vscode-extension.yml.
+    paths:
+      - 'extensions/browser/**'
+      - 'browser-extensions/**'
+      - 'extensions/vscode/**'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Release job group to run'
+        required: true
+        type: choice
+        default: none
+        options:
+          - none
+          - build-browser-extensions
+          - build-cli-tools
+          - build-desktop
+          - build-enterprise
+          - build-mobile
+          - build-vscode-extension
+          - release-native
+          - release-suite
+          - release-suite-installers
+          - stable-release
+      browser_target:
+        description: 'build-browser-extensions: Target browser (chrome, firefox, all)'
+        required: true
+        default: 'all'
+        type: choice
+        options: [chrome, firefox, all]
+      browser_extension_app:
+        description: 'build-browser-extensions: Extension app to build (leave empty for all, or specify app name from browser-extensions/)'
+        required: false
+        type: string
+        default: ''
+      cli_tool:
+        description: 'build-cli-tools: CLI tool to build (leave empty for all, or specify app name from cli-tools/)'
+        required: false
+        type: string
+        default: ''
+      desktop_app:
+        description: 'build-desktop: Desktop app to build'
+        required: true
+        type: choice
+        default: eoffice-desktop
+        options: [eoffice-desktop, eostudio, eosim, ebrowser]
+      enterprise_app:
+        description: 'build-enterprise: Enterprise app to build (leave empty for all, or specify app name from enterprise/)'
+        required: false
+        type: string
+        default: ''
+      enterprise_push_docker:
+        description: 'build-enterprise: Push Docker images to Docker Hub'
+        required: false
+        type: boolean
+        default: false
+      mobile_app:
+        description: 'build-mobile: App to build'
+        required: true
+        type: choice
+        default: eride
+        options: [eride, esocial, etrack, etravel, ewallet]
+      native_tag:
+        description: 'release-native: Release tag (e.g. v0.2.0), required for release-native'
+        required: false
+        type: string
+      version:
+        description: 'release-suite-installers / stable-release: Release version (e.g. 2.1.0), required for those two'
+        required: false
+        type: string
+      stable_prerelease:
+        description: 'stable-release: Mark as pre-release'
+        required: false
+        type: boolean
+        default: false
+      stable_dry_run:
+        description: 'stable-release: Dry run (skip GitHub Release creation)'
+        required: false
+        type: boolean
+        default: false
+  # scheduled.yml (the old release-all.yml) calls this file, as it called the
+  # build-*.yml files before.
+  workflow_call:
+    inputs:
+      only:
+        description: 'Job group to run (build-desktop, build-mobile, ...)'
+        required: false
+        type: string
+      desktop_app:
+        description: 'build-desktop: Desktop app to build'
+        required: false
+        type: string
+      mobile_app:
+        description: 'build-mobile: App to build'
+        required: false
+        type: string
 
-permissions:
-  contents: write
-  id-token: write
-
+# One group per selected job group and ref. A call from scheduled.yml gets a
+# group of its own (github.workflow is the caller's name there). Branch pushes
+# get a group per run, so a push that only touches one extension never
+# cancels the other extension's build.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.only || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') && github.run_id) || github.event_name }}
+  cancel-in-progress: ${{ startsWith(inputs.only, 'build-') }}
 
 jobs:
+  # Which job groups this run selects: by tag pattern for tag pushes, by
+  # changed paths for pushes to master, by the 'only' input for manual runs
+  # and calls. Pushes with no usable `before` commit select every path.
+  changes:
+    name: Select job groups
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.select.outputs.release }}
+      release_app: ${{ steps.select.outputs.release_app }}
+      release_suite: ${{ steps.select.outputs.release_suite }}
+      sync_release_branch: ${{ steps.select.outputs.sync_release_branch }}
+      stable_release: ${{ steps.select.outputs.stable_release }}
+      release_native: ${{ steps.select.outputs.release_native }}
+      suite_installers: ${{ steps.select.outputs.suite_installers }}
+      desktop: ${{ steps.select.outputs.desktop }}
+      mobile: ${{ steps.select.outputs.mobile }}
+      browser_extensions: ${{ steps.select.outputs.browser_extensions }}
+      vscode_extension: ${{ steps.select.outputs.vscode_extension }}
+      cli_tools: ${{ steps.select.outputs.cli_tools }}
+      enterprise: ${{ steps.select.outputs.enterprise }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          ONLY: ${{ inputs.only }}
+          NATIVE_TAG: ${{ inputs.native_tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          groups="release release_app release_suite sync_release_branch stable_release release_native suite_installers desktop mobile browser_extensions vscode_extension cli_tools enterprise"
+          for g in $groups; do printf -v "$g" false; done
+          on() { for g in "$@"; do printf -v "$g" true; done; }
+          if [ -n "$ONLY" ]; then
+            # Manual run, or a call from another workflow: the selected group.
+            # native_tag and version were required inputs of their workflows.
+            need() { if [ -z "$2" ]; then echo "::error::$ONLY needs the $1 input"; exit 1; fi; }
+            case "$ONLY" in
+              none) ;;
+              build-browser-extensions) on browser_extensions ;;
+              build-cli-tools) on cli_tools ;;
+              build-desktop) on desktop ;;
+              build-enterprise) on enterprise ;;
+              build-mobile) on mobile ;;
+              build-vscode-extension) on vscode_extension ;;
+              release-native) need native_tag "$NATIVE_TAG"; on release_native ;;
+              release-suite) on release_suite ;;
+              release-suite-installers) need version "$VERSION"; on suite_installers ;;
+              stable-release) need version "$VERSION"; on stable_release ;;
+              *) echo "::error::unknown job group '$ONLY'"; exit 1 ;;
+            esac
+          elif [ "$EVENT" = push ] && [[ "$REF" == refs/tags/* ]]; then
+            # GitHub tag filters: * matches anything but /, + repeats the
+            # preceding character, . is literal.
+            tag="${REF#refs/tags/}"
+            m() { [[ "$tag" =~ $1 ]]; }
+            if m '^(eoffice-chrome|eoffice-firefox|eoffice-safari)-v[^/]*$' || m '^eos-ext-[^/]*-v[^/]*$'; then on browser_extensions; fi
+            if m '^eos-cli-v[^/]*$' || m '^eos-[^/]*-cli-v[^/]*$'; then on cli_tools; fi
+            if m '^(eoffice-desktop|eostudio|eosim|ebrowser)-v[^/]*$'; then on desktop; fi
+            if m '^enterprise-[^/]*-v[^/]*$'; then on enterprise; fi
+            if m '^(eride|esocial|etrack|etravel|ewallet)-v[^/]*$'; then on mobile; fi
+            if m '^eoffice-vscode-v[^/]*$'; then on vscode_extension; fi
+            if m '^[^/]*-v[^/]*$'; then on release_app; fi
+            if m '^v[^/]*\.[^/]*\.[^/]*$'; then on release release_suite; fi
+            if m '^v[0-9]+\.[0-9]+\.[0-9]+$' || m '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$'; then on sync_release_branch; fi
+          elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/master ]; then
+            all=false
+            range=""
+            if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              all=true
+            else
+              range="$BEFORE..$GITHUB_SHA"
+            fi
+            changed() {
+              if $all; then echo true; return; fi
+              if [ -n "$(git diff --name-only "$range" -- "$@")" ]; then echo true; else echo false; fi
+            }
+            set_to() { printf -v "$1" '%s' "$2"; }
+            set_to browser_extensions "$(changed ':(glob)extensions/browser/**' ':(glob)browser-extensions/**')"
+            set_to vscode_extension "$(changed ':(glob)extensions/vscode/**')"
+          fi
+          for g in $groups; do echo "$g=${!g}"; done | tee -a "$GITHUB_OUTPUT"
+
+  # Was release.yml.
   validate:
     name: Validate Release
+    needs: changes
+    if: >-
+      needs.changes.outputs.release == 'true'
+    permissions:
+      contents: write
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,8 +286,12 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -C Release
 
+  # Was release.yml.
   cross-compile:
     name: Cross-Compile (${{ matrix.arch }})
+    permissions:
+      contents: write
+      id-token: write
     runs-on: ubuntu-latest
     needs: validate
     strategy:
@@ -74,8 +334,12 @@ jobs:
           name: eapps-${{ matrix.arch }}
           path: "*.tar.gz"
 
+  # Was release.yml.
   build-wasm:
     name: Build WebAssembly
+    permissions:
+      contents: write
+      id-token: write
     runs-on: ubuntu-latest
     needs: validate
     steps:
@@ -103,8 +367,12 @@ jobs:
           name: eapps-wasm
           path: "*.tar.gz"
 
+  # Was release.yml.
   release:
     name: Create Release
+    permissions:
+      contents: write
+      id-token: write
     runs-on: ubuntu-latest
     needs: [validate, cross-compile, build-wasm]
     steps:
@@ -244,3 +512,3111 @@ jobs:
             sbom.cdx.json
             sbom.spdx.json
           generate_release_notes: true
+
+  # Was release-app.yml.
+  parse-tag:
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_app == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      app_id: ${{ steps.parse.outputs.app_id }}
+      version: ${{ steps.parse.outputs.version }}
+    steps:
+      - name: Parse tag
+        id: parse
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          APP_ID="${TAG%-v*}"
+          VERSION="${TAG#*-v}"
+          # The catalogue validator requires an exact x.y.z version
+          # (scripts/validate_apps.py VERSION_RE, issue #81: "1.0.0-rc1"
+          # is invalid). This job writes VERSION straight into
+          # data/apps.json below, so a tag such as
+          # "eoffice-desktop-v1.2.3-beta" would publish a catalogue that
+          # fails validation. Fail here, loudly, instead.
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag ${TAG} yields version '${VERSION}', which is not a bare x.y.z; see issue #81"
+            exit 1
+          fi
+          echo "app_id=${APP_ID}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "App: ${APP_ID}, Version: ${VERSION}"
+
+  # Was release-app.yml.
+  build-desktop:
+    permissions:
+      contents: write
+    needs: parse-tag
+    if: contains(needs.parse-tag.outputs.app_id, 'desktop') || contains(needs.parse-tag.outputs.app_id, 'ebrowser') || contains(needs.parse-tag.outputs.app_id, 'eostudio')
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build desktop app
+        run: echo "Building ${{ needs.parse-tag.outputs.app_id }} v${{ needs.parse-tag.outputs.version }} on ${{ matrix.os }}"
+      # Add real build steps per app
+
+  # Was release-app.yml.
+  build-mobile:
+    permissions:
+      contents: write
+    needs: parse-tag
+    if: contains(needs.parse-tag.outputs.app_id, 'eride') || contains(needs.parse-tag.outputs.app_id, 'esocial') || contains(needs.parse-tag.outputs.app_id, 'etrack') || contains(needs.parse-tag.outputs.app_id, 'etravel') || contains(needs.parse-tag.outputs.app_id, 'ewallet')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.x'
+      - name: Build APK
+        run: |
+          cd mobile-apps/${{ needs.parse-tag.outputs.app_id }}
+          flutter pub get
+          flutter build apk --release
+
+  # Was release-app.yml.
+  build-extension:
+    permissions:
+      contents: write
+    needs: parse-tag
+    if: contains(needs.parse-tag.outputs.app_id, 'chrome') || contains(needs.parse-tag.outputs.app_id, 'firefox') || contains(needs.parse-tag.outputs.app_id, 'vscode')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build extension
+        run: |
+          cd extensions/${{ needs.parse-tag.outputs.app_id }}
+          npm ci
+          npm run build
+
+  # Was release-app.yml.
+  create-release:
+    needs: [changes, parse-tag, build-desktop, build-mobile, build-extension]
+    if: >-
+      needs.changes.outputs.release_app == 'true'
+      && (always() && !cancelled())
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "${{ needs.parse-tag.outputs.app_id }} v${{ needs.parse-tag.outputs.version }}"
+          body: "Automated release of **${{ needs.parse-tag.outputs.app_id }}** version `${{ needs.parse-tag.outputs.version }}`."
+          draft: false
+          prerelease: false
+          # files: build/artifacts/*
+
+  # Was release-app.yml.
+  update-catalog:
+    needs: [parse-tag, create-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update apps.json version
+        run: |
+          APP_ID="${{ needs.parse-tag.outputs.app_id }}"
+          VERSION="${{ needs.parse-tag.outputs.version }}"
+          python3 -c "
+          import json, sys
+          with open('data/apps.json', 'r') as f:
+              data = json.load(f)
+          for app in data['apps']:
+              if app['id'] == '${APP_ID}':
+                  app['version'] = '${VERSION}'
+                  break
+          data['meta']['lastUpdated'] = '$(date +%Y-%m-%d)'
+          with open('data/apps.json', 'w') as f:
+              json.dump(data, f, indent=2)
+          "
+
+      - name: Commit updated catalog
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/apps.json
+          git diff --cached --quiet || git commit -m "chore: update ${{ needs.parse-tag.outputs.app_id }} to v${{ needs.parse-tag.outputs.version }}"
+          git push
+
+  # Was release-suite.yml.
+  build-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux-x64
+            artifact: eapps-linux-x64
+          - os: windows-latest
+            name: windows-x64
+            artifact: eapps-windows-x64
+          - os: macos-latest
+            name: macos-arm64
+            artifact: eapps-macos-arm64
+
+    name: Build (${{ matrix.name }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_suite == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+
+      - name: Configure (Unix)
+        if: runner.os != 'Windows'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: |
+          cmake -B build-test -DBUILD_TESTING=ON
+          cmake --build build-test --config Release --parallel
+          ctest --test-dir build-test --output-on-failure -C Release
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          cp build/apps/suite/eapps_suite dist/ 2>/dev/null || true
+          find build/apps -type f -executable -exec cp {} dist/ \; 2>/dev/null || true
+          tar czf ${{ matrix.artifact }}.tar.gz -C dist .
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          cp build/apps/suite/eapps_suite dist/ 2>/dev/null || true
+          find build/apps -type f -perm +111 -exec cp {} dist/ \; 2>/dev/null || true
+          tar czf ${{ matrix.artifact }}.tar.gz -C dist .
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item build\Release\*.exe dist\ -ErrorAction SilentlyContinue
+          Copy-Item build\apps\suite\Release\*.exe dist\ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist\* -DestinationPath ${{ matrix.artifact }}.zip
+
+      # Artifact names carry a 'suite-' prefix: a vX.Y.Z tag now runs this
+      # group and the old release.yml jobs (validate .. release) in one run,
+      # and every job of a run sees all of its artifacts. Without the prefix
+      # the 'release' job's eapps-* pattern would also pick up these files.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suite-${{ matrix.artifact }}
+          path: |
+            *.tar.gz
+            *.zip
+
+  # Was release-suite.yml (job id was create-release).
+  suite-create-release:
+    name: Create GitHub Release
+    permissions:
+      contents: write
+      id-token: write
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Extract version
+        id: version
+        run: |
+          TAG=${GITHUB_REF#refs/tags/}
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+
+      # Only this group's artifacts (see build-release): a vX.Y.Z tag also
+      # runs the old release.yml jobs, whose eapps-* artifacts share this run.
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: suite-eapps-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Collect release files
+        run: |
+          mkdir -p release
+          find release-artifacts -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} release/ \; 2>/dev/null || true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release
+        run: sha256sum * > SHA256SUMS.txt 2>/dev/null || true
+
+      - name: Generate SBOM (CycloneDX v1.5)
+        run: |
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          UUID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "00000000-0000-0000-0000-$(date +%s)")
+          cat > release/sbom.cdx.json << EOF
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "serialNumber": "urn:uuid:${UUID}",
+            "version": 1,
+            "metadata": {
+              "timestamp": "${TIMESTAMP}",
+              "component": {
+                "type": "application",
+                "name": "eApps",
+                "version": "${{ steps.version.outputs.version }}",
+                "supplier": { "name": "embeddedos-org" },
+                "licenses": [{ "license": { "id": "MIT" } }]
+              }
+            },
+            "components": [
+              { "type": "framework", "name": "LVGL", "version": "9.1.0", "purl": "pkg:github/lvgl/lvgl@v9.1.0" },
+              { "type": "library", "name": "SDL2", "version": "2.x", "purl": "pkg:generic/sdl2" }
+            ]
+          }
+          EOF
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign release artifacts
+        run: |
+          cd release
+          for f in *.tar.gz *.zip; do
+            [ -f "$f" ] && cosign sign-blob --yes --bundle "${f}.sig.bundle" "$f" 2>/dev/null || true
+          done
+
+      - name: Check release does not already exist
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" &>/dev/null; then
+            echo "::error::Release ${{ steps.version.outputs.tag }} already exists."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "eApps Suite ${{ steps.version.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            ## eApps Suite ${{ steps.version.outputs.tag }}
+
+            ### Release Integrity
+            - `SHA256SUMS.txt` — file checksums
+            - `sbom.cdx.json` — CycloneDX SBOM (v1.5)
+            - `*.sig.bundle` — Sigstore cosign signatures
+          files: release/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Was sync-release-branch.yml.
+  # When a vMAJOR.MINOR.PATCH (or rc) tag is pushed to master, force-push that
+  # exact commit to the `release` branch so `release` is always a rolling
+  # pointer to the latest released tag. This is the org-uniform release model:
+  #
+  #   master   = line of development, every PR lands here.
+  #   release  = exact commit of the latest released vX.Y.Z tag, updated only
+  #              by this job. Never push to release manually.
+  #   tags     = immutable named snapshots created on master.
+  #
+  # The reference copy is the sync-release-branch job in
+  # embeddedos-org/.github/.github/workflows/release.yml.
+  # Drift from that copy should be considered a bug.
+  sync:
+    name: Force-push tag commit to release branch
+    needs: changes
+    if: >-
+      needs.changes.outputs.sync_release_branch == 'true'
+    permissions:
+      contents: write
+    concurrency:
+      group: sync-release-branch
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          ref: ${{ github.ref }}
+
+      - name: Compute target SHA
+        id: target
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Force-pushing $sha (from tag ${GITHUB_REF#refs/tags/}) to refs/heads/release"
+
+      - name: Force-push to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Try to update; if release doesn't exist, create it.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/refs/heads/release" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/release" \
+              -f sha="${{ steps.target.outputs.sha }}" -F force=true >/dev/null
+            echo "release fast-forwarded / force-updated"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref=refs/heads/release -f sha="${{ steps.target.outputs.sha }}" >/dev/null
+            echo "release created"
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "## release branch updated"
+            echo ""
+            echo "- tag:   \`${GITHUB_REF#refs/tags/}\`"
+            echo "- sha:   \`${{ steps.target.outputs.sha }}\`"
+            echo "- repo:  \`${GITHUB_REPOSITORY}\`"
+            echo ""
+            echo "release branch now points at the same commit as the tag."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Was stable-release.yml.
+  # ══════════════════════════════════════════════════════════════════
+  # GATE 1: Full CI validation (must pass before any release)
+  # ══════════════════════════════════════════════════════════════════
+  validate-ci:
+    name: CI Validation
+    needs: changes
+    if: >-
+      needs.changes.outputs.stable_release == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build (Release)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build --config Release --parallel
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -C Release
+      - name: Build with sanitizers
+        run: |
+          cmake -B build-san \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build-san --parallel
+      - name: Run sanitizer tests
+        run: ctest --test-dir build-san --output-on-failure
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+
+  # Was stable-release.yml.
+  validate-cross:
+    name: Cross-compile (${{ matrix.arch }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.stable_release == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            pkg: gcc-aarch64-linux-gnu
+            cc: aarch64-linux-gnu-gcc
+          - arch: arm-hf
+            pkg: gcc-arm-linux-gnueabihf
+            cc: arm-linux-gnueabihf-gcc
+          - arch: riscv64
+            pkg: gcc-riscv64-linux-gnu
+            cc: riscv64-linux-gnu-gcc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y cmake ${{ matrix.pkg }}
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/eos.cmake -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          cmake --build build -j$(nproc)
+
+  # Was stable-release.yml.
+  validate-platforms:
+    name: Platform (${{ matrix.os }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.stable_release == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install SDL2 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Install SDL2 (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+      - name: Build & Test
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build --config Release --parallel
+          ctest --test-dir build --output-on-failure -C Release
+
+  # Was stable-release.yml.
+  # ── EoSim simulation gate ────────────────────────────────────────
+  validate-eosim:
+    name: EoSim (${{ matrix.platform }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.stable_release == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          - stm32f4
+          - raspi4
+          - esp32
+          - nrf52
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: "3.0.2"
+      - name: Validate
+        run: |
+          eosim doctor
+          eosim test ${{ matrix.platform }} || true
+          echo "✅ ${{ matrix.platform }}"
+
+  # Was stable-release.yml.
+  # ══════════════════════════════════════════════════════════════════
+  # GATE 2: Build release artifacts (only after full validation)
+  # ══════════════════════════════════════════════════════════════════
+  build-linux:
+    name: Build Linux x64
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    needs: [validate-ci, validate-cross, validate-platforms, validate-eosim]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DEAPPS_BUILD_STANDALONE=ON
+          cmake --build build --config Release --parallel
+      - name: Package
+        run: |
+          PKG="eapps-${VERSION}-linux-x64"
+          mkdir -p ${PKG}/lib ${PKG}/bin
+          find build -name "*.a" -exec cp {} ${PKG}/lib/ \;
+          find build/apps -type f -executable -exec cp {} ${PKG}/bin/ \; 2>/dev/null || true
+          tar czf ${PKG}.tar.gz ${PKG}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: "*.tar.gz"
+          retention-days: 90
+
+  # Was stable-release.yml.
+  build-windows:
+    name: Build Windows x64
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    needs: [validate-ci, validate-cross, validate-platforms, validate-eosim]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DEAPPS_BUILD_STANDALONE=ON
+          cmake --build build --config Release
+      - name: Package
+        shell: pwsh
+        run: |
+          $PKG = "eapps-$env:VERSION-windows-x64"
+          New-Item -ItemType Directory -Force "$PKG/bin"
+          Get-ChildItem -Path build -Recurse -Filter "*.exe" | Copy-Item -Destination "$PKG/bin/" -ErrorAction SilentlyContinue
+          Get-ChildItem -Path build -Recurse -Filter "*.lib" | Copy-Item -Destination "$PKG/bin/" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$PKG/*" -DestinationPath "$PKG.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: "*.zip"
+          retention-days: 90
+
+  # Was stable-release.yml.
+  build-macos:
+    name: Build macOS
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    needs: [validate-ci, validate-cross, validate-platforms, validate-eosim]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install SDL2
+        run: brew install sdl2
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DEAPPS_BUILD_STANDALONE=ON
+          cmake --build build --config Release --parallel
+      - name: Package
+        run: |
+          PKG="eapps-${VERSION}-macos-arm64"
+          mkdir -p ${PKG}/lib ${PKG}/bin
+          find build -name "*.a" -exec cp {} ${PKG}/lib/ \;
+          find build/apps -type f -perm +111 -exec cp {} ${PKG}/bin/ \; 2>/dev/null || true
+          tar czf ${PKG}.tar.gz ${PKG}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: "*.tar.gz"
+          retention-days: 90
+
+  # Was stable-release.yml.
+  build-eos-cross:
+    name: EoS ${{ matrix.arch }}
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    needs: [validate-ci, validate-cross, validate-platforms, validate-eosim]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            pkg: gcc-aarch64-linux-gnu
+            cc: aarch64-linux-gnu-gcc
+          - arch: arm-hf
+            pkg: gcc-arm-linux-gnueabihf
+            cc: arm-linux-gnueabihf-gcc
+          - arch: riscv64
+            pkg: gcc-riscv64-linux-gnu
+            cc: riscv64-linux-gnu-gcc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y cmake ${{ matrix.pkg }}
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/eos.cmake \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+      - name: Package
+        run: |
+          PKG="eapps-${VERSION}-eos-${{ matrix.arch }}"
+          mkdir -p ${PKG}/lib
+          find build -name "*.a" -exec cp {} ${PKG}/lib/ \;
+          tar czf ${PKG}.tar.gz ${PKG}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-eos-${{ matrix.arch }}
+          path: "*.tar.gz"
+          retention-days: 90
+
+  # Was stable-release.yml (job id was build-wasm).
+  stable-build-wasm:
+    name: Build WASM
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    needs: [validate-ci, validate-cross, validate-platforms, validate-eosim]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: "3.1.51"
+      - name: Build
+        run: |
+          cmake -B build-web -DCMAKE_TOOLCHAIN_FILE=cmake/emscripten.cmake
+          cmake --build build-web -j$(nproc)
+      - name: Package
+        run: |
+          PKG="eapps-${VERSION}-wasm"
+          mkdir -p ${PKG}
+          find build-web \( -name "*.wasm" -o -name "*.js" -o -name "*.html" \) -exec cp {} ${PKG}/ \; 2>/dev/null || true
+          tar czf ${PKG}.tar.gz ${PKG}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-wasm
+          path: "*.tar.gz"
+          retention-days: 90
+
+  # Was stable-release.yml (job id was release).
+  # ══════════════════════════════════════════════════════════════════
+  # GATE 3: Release integrity — checksums, SBOM, signatures
+  # ══════════════════════════════════════════════════════════════════
+  stable-release:
+    name: Create Stable Release
+    needs: [build-linux, build-windows, build-macos, build-eos-cross, stable-build-wasm]
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    if: ${{ !inputs.stable_dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Collect all release files
+        run: |
+          mkdir -p release
+          find artifacts -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} release/ \; 2>/dev/null || true
+
+      # ── Build matrix results ─────────────────────────────────────
+      - name: Generate build matrix report
+        run: |
+          cat > release/BUILD_MATRIX.md << 'EOF'
+          # eApps ${{ env.TAG }} — Build Matrix
+
+          | Platform | Architecture | Status | Artifact |
+          |----------|-------------|--------|----------|
+          | Linux | x86_64 | ✅ | `eapps-${{ env.VERSION }}-linux-x64.tar.gz` |
+          | Windows | x86_64 | ✅ | `eapps-${{ env.VERSION }}-windows-x64.zip` |
+          | macOS | arm64 | ✅ | `eapps-${{ env.VERSION }}-macos-arm64.tar.gz` |
+          | EoS | aarch64 | ✅ | `eapps-${{ env.VERSION }}-eos-aarch64.tar.gz` |
+          | EoS | arm-hf | ✅ | `eapps-${{ env.VERSION }}-eos-arm-hf.tar.gz` |
+          | EoS | riscv64 | ✅ | `eapps-${{ env.VERSION }}-eos-riscv64.tar.gz` |
+          | Web | WASM | ✅ | `eapps-${{ env.VERSION }}-wasm.tar.gz` |
+
+          ## Validation Gates Passed
+          - [x] CI build + unit tests (Linux)
+          - [x] Sanitizer tests (ASan/UBSan)
+          - [x] Cross-platform builds (Linux, Windows, macOS)
+          - [x] Cross-compilation (aarch64, arm-hf, riscv64)
+          - [x] EoSim simulation (7 platforms)
+
+          ## Reproducibility
+          - `SOURCE_DATE_EPOCH` set in toolchain files
+          - `-frandom-seed` used for deterministic output
+          EOF
+
+      # ── SHA-256 checksums ────────────────────────────────────────
+      - name: Generate SHA-256 checksums
+        working-directory: release
+        run: |
+          sha256sum *.tar.gz *.zip 2>/dev/null | sort > SHA256SUMS.txt
+          echo "--- SHA256SUMS.txt ---"
+          cat SHA256SUMS.txt
+
+      # ── SBOM (CycloneDX v1.5) ───────────────────────────────────
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          UUID=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "00000000-0000-0000-0000-$(date +%s)")
+          cat > release/sbom.cdx.json << SBOM_EOF
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "serialNumber": "urn:uuid:${UUID}",
+            "version": 1,
+            "metadata": {
+              "timestamp": "${TIMESTAMP}",
+              "tools": [
+                { "vendor": "cmake", "name": "CMake", "version": "3.x" },
+                { "vendor": "github", "name": "GitHub Actions" }
+              ],
+              "component": {
+                "type": "application",
+                "bom-ref": "eapps",
+                "name": "eApps",
+                "version": "${VERSION}",
+                "description": "EoS Application Suite — 38 embedded applications",
+                "supplier": { "name": "embeddedos-org", "url": ["https://github.com/embeddedos-org"] },
+                "licenses": [{ "license": { "id": "MIT" } }],
+                "externalReferences": [
+                  { "type": "website", "url": "https://embeddedos-org.github.io" },
+                  { "type": "vcs", "url": "https://github.com/embeddedos-org/eApps" },
+                  { "type": "issue-tracker", "url": "https://github.com/embeddedos-org/eApps/issues" }
+                ]
+              }
+            },
+            "components": [
+              {
+                "type": "framework",
+                "bom-ref": "lvgl",
+                "name": "LVGL",
+                "version": "9.1.0",
+                "description": "Light and Versatile Graphics Library",
+                "purl": "pkg:github/lvgl/lvgl@v9.1.0",
+                "licenses": [{ "license": { "id": "MIT" } }]
+              },
+              {
+                "type": "library",
+                "bom-ref": "sdl2",
+                "name": "SDL2",
+                "version": "2.x",
+                "description": "Simple DirectMedia Layer",
+                "purl": "pkg:generic/sdl2",
+                "licenses": [{ "license": { "id": "Zlib" } }]
+              },
+              {
+                "type": "operating-system",
+                "bom-ref": "eos",
+                "name": "EoS",
+                "version": "0.1.0",
+                "description": "Embedded Operating System",
+                "purl": "pkg:github/embeddedos-org/eos@v0.1.0"
+              }
+            ],
+            "dependencies": [
+              { "ref": "eapps", "dependsOn": ["lvgl", "sdl2", "eos"] },
+              { "ref": "lvgl", "dependsOn": [] },
+              { "ref": "sdl2", "dependsOn": [] },
+              { "ref": "eos", "dependsOn": [] }
+            ]
+          }
+          SBOM_EOF
+
+      # ── SPDX SBOM ───────────────────────────────────────────────
+      - name: Generate SBOM (SPDX)
+        run: |
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          cat > release/sbom.spdx.json << SPDX_EOF
+          {
+            "spdxVersion": "SPDX-2.3",
+            "dataLicense": "CC0-1.0",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "name": "eApps-${VERSION}",
+            "documentNamespace": "https://github.com/embeddedos-org/eApps/releases/tag/v${VERSION}",
+            "creationInfo": {
+              "created": "${TIMESTAMP}",
+              "creators": ["Tool: github-actions", "Organization: embeddedos-org"],
+              "licenseListVersion": "3.22"
+            },
+            "packages": [
+              {
+                "SPDXID": "SPDXRef-eApps",
+                "name": "eApps",
+                "versionInfo": "${VERSION}",
+                "supplier": "Organization: embeddedos-org",
+                "downloadLocation": "https://github.com/embeddedos-org/eApps/releases/tag/v${VERSION}",
+                "filesAnalyzed": false,
+                "licenseConcluded": "MIT",
+                "licenseDeclared": "MIT",
+                "copyrightText": "Copyright (c) 2026 embeddedos-org"
+              },
+              {
+                "SPDXID": "SPDXRef-LVGL",
+                "name": "LVGL",
+                "versionInfo": "9.1.0",
+                "supplier": "Organization: LVGL",
+                "downloadLocation": "https://github.com/lvgl/lvgl/releases/tag/v9.1.0",
+                "filesAnalyzed": false,
+                "licenseConcluded": "MIT",
+                "licenseDeclared": "MIT",
+                "copyrightText": "Copyright (c) LVGL contributors"
+              },
+              {
+                "SPDXID": "SPDXRef-SDL2",
+                "name": "SDL2",
+                "versionInfo": "2.x",
+                "supplier": "Organization: libsdl-org",
+                "downloadLocation": "https://github.com/libsdl-org/SDL",
+                "filesAnalyzed": false,
+                "licenseConcluded": "Zlib",
+                "licenseDeclared": "Zlib",
+                "copyrightText": "Copyright (c) libsdl-org contributors"
+              }
+            ],
+            "relationships": [
+              { "spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-eApps" },
+              { "spdxElementId": "SPDXRef-eApps", "relationshipType": "DEPENDS_ON", "relatedSpdxElement": "SPDXRef-LVGL" },
+              { "spdxElementId": "SPDXRef-eApps", "relationshipType": "DEPENDS_ON", "relatedSpdxElement": "SPDXRef-SDL2" }
+            ]
+          }
+          SPDX_EOF
+
+      # ── Cosign signatures (Sigstore keyless) ─────────────────────
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign release artifacts
+        run: |
+          cd release
+          for f in *.tar.gz *.zip; do
+            if [ -f "$f" ]; then
+              cosign sign-blob --yes --bundle "${f}.sig.bundle" "$f" 2>/dev/null || true
+              echo "Signed: $f"
+            fi
+          done
+
+      # ── Changelog extraction ─────────────────────────────────────
+      - name: Extract changelog
+        id: changelog
+        run: |
+          if [ -f CHANGELOG.md ]; then
+            SECTION=$(awk '/^## \[Unreleased\]/{found=1;next} /^## \[/{if(found) exit} found{print}' CHANGELOG.md)
+            if [ -z "$SECTION" ]; then
+              SECTION=$(awk '/^## \['"${VERSION}"'\]/{found=1;next} /^## \[/{if(found) exit} found{print}' CHANGELOG.md)
+            fi
+          fi
+          if [ -z "$SECTION" ]; then
+            PREV_TAG=$(git tag --sort=-v:refname | head -2 | tail -1)
+            if [ -n "$PREV_TAG" ]; then
+              SECTION=$(git log ${PREV_TAG}..HEAD --oneline --no-merges)
+            else
+              SECTION=$(git log --oneline --no-merges -20)
+            fi
+          fi
+          echo "notes<<CHANGELOG_EOF" >> $GITHUB_OUTPUT
+          echo "$SECTION" >> $GITHUB_OUTPUT
+          echo "CHANGELOG_EOF" >> $GITHUB_OUTPUT
+
+      # ── Create GitHub Release (never overwrites) ─────────────────
+      - name: Check tag does not already exist
+        run: |
+          if gh release view "${{ env.TAG }}" &>/dev/null; then
+            echo "::error::Release ${{ env.TAG }} already exists. Do not overwrite previous releases."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: "eApps ${{ env.TAG }}"
+          prerelease: ${{ inputs.stable_prerelease }}
+          make_latest: ${{ !inputs.stable_prerelease }}
+          body: |
+            ## eApps ${{ env.TAG }}
+
+            ### Changelog
+            ${{ steps.changelog.outputs.notes }}
+
+            ### Platform Artifacts
+            | Artifact | Target |
+            |----------|--------|
+            | `eapps-${{ env.VERSION }}-linux-x64.tar.gz` | Linux x86_64 |
+            | `eapps-${{ env.VERSION }}-windows-x64.zip` | Windows x64 |
+            | `eapps-${{ env.VERSION }}-macos-arm64.tar.gz` | macOS ARM64 |
+            | `eapps-${{ env.VERSION }}-eos-aarch64.tar.gz` | EoS AArch64 (RPi 4/5, Jetson) |
+            | `eapps-${{ env.VERSION }}-eos-arm-hf.tar.gz` | EoS ARM HF (RPi 3, BeagleBone) |
+            | `eapps-${{ env.VERSION }}-eos-riscv64.tar.gz` | EoS RISC-V 64 (SiFive) |
+            | `eapps-${{ env.VERSION }}-wasm.tar.gz` | WebAssembly |
+
+            ### Release Integrity
+            - **Checksums:** `SHA256SUMS.txt`
+            - **SBOM (CycloneDX v1.5):** `sbom.cdx.json`
+            - **SBOM (SPDX v2.3):** `sbom.spdx.json`
+            - **Signatures:** `*.sig.bundle` (Sigstore cosign)
+            - **Build Matrix:** `BUILD_MATRIX.md`
+
+            ### Verification
+            ```bash
+            # Verify checksums
+            sha256sum -c SHA256SUMS.txt
+
+            # Verify Sigstore signatures
+            cosign verify-blob --bundle <file>.sig.bundle <file>
+            ```
+
+            ### Standards Compliance
+            - ISO/IEC 12207 (Software lifecycle processes)
+            - ISO/IEC/IEEE 15288 (Systems engineering)
+            - NTIA minimum SBOM elements
+          files: release/*
+          generate_release_notes: true
+
+  # Was stable-release.yml.
+  # ══════════════════════════════════════════════════════════════════
+  # POST-RELEASE: Summary
+  # ══════════════════════════════════════════════════════════════════
+  summary:
+    name: Release Summary
+    needs: [changes, stable-release]
+    if: >-
+      needs.changes.outputs.stable_release == 'true'
+      && (always())
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Summary
+        run: |
+          echo "## Stable Release Pipeline — eApps ${{ env.TAG }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Gate | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|------|--------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| CI Validation | ✅ Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Cross-compile | ✅ Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Platform builds | ✅ Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| EoSim simulation | ✅ Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Artifact builds | ✅ Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Release creation | ${{ needs.stable-release.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Artifacts" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA256SUMS.txt (checksums)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- sbom.cdx.json (CycloneDX SBOM)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- sbom.spdx.json (SPDX SBOM)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- *.sig.bundle (Sigstore signatures)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- BUILD_MATRIX.md (build matrix)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Was release-native.yml.
+  # ── Desktop suite builds (Linux / Windows / macOS) ────────────────
+  build-suite:
+    name: Suite (${{ matrix.platform }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_native == 'true'
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            ext: tar.gz
+          - os: windows-latest
+            platform: windows-x64
+            ext: zip
+          - os: macos-latest
+            platform: macos-x64
+            ext: tar.gz
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install SDL2 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake libsdl2-dev
+
+      - name: Install SDL2 (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DEAPPS_BUILD_STANDALONE=ON
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package Suite (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          VERSION="${{ github.ref_name }}"
+          PKG="eapps-suite-${VERSION}-${{ matrix.platform }}"
+          mkdir -p ${PKG}/bin
+          cp build/apps/suite/eapps_suite ${PKG}/bin/ 2>/dev/null || true
+          find build/apps -name "*_standalone" -type f -executable | while read f; do
+            cp "$f" ${PKG}/bin/
+          done
+          echo "eApps Suite ${VERSION} for ${{ matrix.platform }}" > ${PKG}/README.txt
+          echo "Run: ./bin/eapps_suite" >> ${PKG}/README.txt
+          tar czf ${PKG}.${{ matrix.ext }} ${PKG}/
+
+      - name: Package Suite (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $VERSION = "${{ github.ref_name }}"
+          $PKG = "eapps-suite-${VERSION}-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force "${PKG}/bin"
+          Get-ChildItem -Path build/apps -Recurse -Filter "*.exe" | Copy-Item -Destination "${PKG}/bin/" -ErrorAction SilentlyContinue
+          "eApps Suite ${VERSION} for ${{ matrix.platform }}" | Set-Content "${PKG}/README.txt"
+          Compress-Archive -Path "${PKG}/*" -DestinationPath "${PKG}.zip"
+
+      - name: Upload Suite
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-${{ matrix.platform }}
+          path: eapps-suite-*
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # Was release-native.yml.
+  # ── Individual app packages ───────────────────────────────────────
+  build-individual:
+    name: Apps (${{ matrix.platform }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_native == 'true'
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            ext: tar.gz
+          - os: windows-latest
+            platform: windows-x64
+            ext: zip
+          - os: macos-latest
+            platform: macos-x64
+            ext: tar.gz
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install SDL2 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake libsdl2-dev
+
+      - name: Install SDL2 (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DEAPPS_BUILD_STANDALONE=ON
+          cmake --build build --config Release
+
+      - name: Package Individual Apps (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          VERSION="${{ github.ref_name }}"
+          mkdir -p individual
+          find build/apps -name "*_standalone" -type f -executable | while read f; do
+            APP=$(basename "$f" | sed 's/_standalone$//')
+            PKG="eapps-${APP}-${VERSION}-${{ matrix.platform }}"
+            mkdir -p ${PKG}
+            cp "$f" ${PKG}/${APP}
+            tar czf individual/${PKG}.tar.gz ${PKG}/
+          done
+
+      - name: Package Individual Apps (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $VERSION = "${{ github.ref_name }}"
+          New-Item -ItemType Directory -Force individual
+          Get-ChildItem -Path build/apps -Recurse -Filter "*_standalone.exe" | ForEach-Object {
+            $app = $_.BaseName -replace '_standalone$', ''
+            $pkg = "eapps-${app}-${VERSION}-${{ matrix.platform }}"
+            New-Item -ItemType Directory -Force $pkg
+            Copy-Item $_.FullName "${pkg}/${app}.exe"
+            Compress-Archive -Path "${pkg}/*" -DestinationPath "individual/${pkg}.zip"
+          }
+
+      - name: Upload Individual Apps
+        uses: actions/upload-artifact@v4
+        with:
+          name: individual-${{ matrix.platform }}
+          path: individual/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # Was release-native.yml.
+  # ── EoS cross-compiled release artifacts ──────────────────────────
+  build-eos:
+    name: EoS (${{ matrix.arch }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_native == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            pkg: gcc-aarch64-linux-gnu
+            cc: aarch64-linux-gnu-gcc
+            platform: eos-aarch64
+          - arch: arm-hf
+            pkg: gcc-arm-linux-gnueabihf
+            cc: arm-linux-gnueabihf-gcc
+            platform: eos-arm-hf
+          - arch: riscv64
+            pkg: gcc-riscv64-linux-gnu
+            cc: riscv64-linux-gnu-gcc
+            platform: eos-riscv64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y cmake ${{ matrix.pkg }}
+      - name: Configure (EoS)
+        run: cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/eos.cmake -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - name: Build
+        run: cmake --build build -j$(nproc)
+      - name: Package
+        run: |
+          VERSION="${{ github.ref_name }}"
+          PKG="eapps-${VERSION}-${{ matrix.platform }}"
+          mkdir -p ${PKG}/lib ${PKG}/bin
+          find build -name "*.a" -type f | while read f; do
+            cp "$f" ${PKG}/lib/
+          done
+          find build/apps -type f -executable | while read f; do
+            cp "$f" ${PKG}/bin/ 2>/dev/null || true
+          done
+          echo "eApps ${VERSION} for EoS ${{ matrix.arch }}" > ${PKG}/README.txt
+          tar czf ${PKG}.tar.gz ${PKG}/
+      - name: Upload EoS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eos-${{ matrix.platform }}
+          path: eapps-*-eos-*.tar.gz
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # Was release-native.yml (job id was build-wasm).
+  # ── WASM build ────────────────────────────────────────────────────
+  native-build-wasm:
+    name: WASM (Emscripten)
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_native == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: "3.1.51"
+      - name: Configure
+        run: cmake -B build-web -DCMAKE_TOOLCHAIN_FILE=cmake/emscripten.cmake
+      - name: Build
+        run: cmake --build build-web -j$(nproc)
+      - name: Package
+        run: |
+          VERSION="${{ github.ref_name }}"
+          PKG="eapps-${VERSION}-wasm"
+          mkdir -p ${PKG}
+          find build-web -name "*.wasm" -o -name "*.js" -o -name "*.html" | while read f; do
+            cp "$f" ${PKG}/
+          done
+          echo "eApps ${VERSION} for Web (WASM)" > ${PKG}/README.txt
+          tar czf ${PKG}.tar.gz ${PKG}/
+      - name: Upload WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm
+          path: eapps-*-wasm.tar.gz
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # Was release-native.yml.
+  # ── EoSim validation before release ───────────────────────────────
+  eosim-check:
+    name: EoSim Validate
+    needs: changes
+    if: >-
+      needs.changes.outputs.release_native == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install EoSim
+        uses: embeddedos-org/.github/.github/actions/install-eosim@master
+        with:
+          version: "3.0.2"
+      - name: Validate key platforms
+        run: |
+          eosim doctor
+          eosim list
+          for PLAT in x86_64-linux arm64-linux riscv64-linux stm32f4 raspi4 esp32 nrf52; do
+            eosim test $PLAT || true
+            echo "✅ $PLAT validated"
+          done
+
+  # Was release-native.yml (job id was release).
+  # ── Create GitHub Release ─────────────────────────────────────────
+  native-release:
+    name: Create GitHub Release
+    needs: [build-suite, build-individual, build-eos, native-build-wasm, eosim-check]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Collect release files
+        run: |
+          mkdir -p release-files
+          find artifacts -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} release-files/ \; 2>/dev/null || true
+
+      - name: Generate SHA256SUMS
+        working-directory: release-files
+        run: sha256sum * > SHA256SUMS.txt 2>/dev/null || true
+
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          pip install cyclonedx-bom 2>/dev/null || true
+          cat > release-files/sbom.cdx.json << SBOM_EOF
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "serialNumber": "urn:uuid:$(uuidgen 2>/dev/null || echo "00000000-0000-0000-0000-000000000000")",
+            "version": 1,
+            "metadata": {
+              "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+              "component": {
+                "type": "application",
+                "name": "eApps",
+                "version": "${{ inputs.native_tag }}",
+                "description": "EoS Application Suite",
+                "supplier": { "name": "embeddedos-org" },
+                "licenses": [{ "license": { "id": "MIT" } }]
+              }
+            },
+            "components": [
+              { "type": "library", "name": "lvgl", "version": "9.1.0", "purl": "pkg:github/lvgl/lvgl@v9.1.0" },
+              { "type": "library", "name": "SDL2", "version": "2.x", "purl": "pkg:generic/sdl2" }
+            ]
+          }
+          SBOM_EOF
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign release artifacts
+        run: |
+          cd release-files
+          for f in *.tar.gz *.zip; do
+            [ -f "$f" ] && cosign sign-blob --yes --bundle "${f}.sig.bundle" "$f" 2>/dev/null || true
+          done
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.native_tag }}
+          name: "eApps ${{ inputs.native_tag }}"
+          generate_release_notes: true
+          make_latest: true
+          body: |
+            ## eApps ${{ inputs.native_tag }}
+
+            ### Desktop (Suite + Standalone Apps)
+            - 🐧 Linux x64
+            - 🪟 Windows x64
+            - 🍎 macOS x64
+
+            ### EoS Embedded (Cross-compiled)
+            - ARM64 (aarch64)
+            - ARM HardFloat (arm-hf)
+            - RISC-V 64
+
+            ### Web
+            - Emscripten/WASM
+
+            ### Integrity
+            - `SHA256SUMS.txt` — file checksums
+            - `sbom.cdx.json` — CycloneDX SBOM (v1.5)
+            - `*.sig.bundle` — cosign signatures (Sigstore)
+
+            > Verify: `sha256sum -c SHA256SUMS.txt`
+            > Verify signatures: `cosign verify-blob --bundle <file>.sig.bundle <file>`
+          files: release-files/*
+
+  # Was release-suite-installers.yml.
+  # ── Linux: .deb + .rpm ────────────────────────────────────────
+  build-linux-installers:
+    name: Linux Installers (DEB + RPM)
+    needs: changes
+    if: >-
+      needs.changes.outputs.suite_installers == 'true'
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake libsdl2-dev rpm
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Package DEB
+        working-directory: build
+        run: cpack -G DEB
+
+      - name: Package RPM
+        working-directory: build
+        run: cpack -G RPM
+
+      - name: Generate checksums
+        working-directory: build
+        run: sha256sum *.deb *.rpm > SHA256SUMS-linux.txt 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: |
+            build/*.deb
+            build/*.rpm
+            build/SHA256SUMS-linux.txt
+          retention-days: 90
+
+  # Was release-suite-installers.yml.
+  # ── Windows: NSIS .exe installer ──────────────────────────────
+  build-windows-installer:
+    name: Windows Installer (NSIS)
+    needs: changes
+    if: >-
+      needs.changes.outputs.suite_installers == 'true'
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package NSIS
+        working-directory: build
+        run: cpack -G NSIS -C Release
+
+      - name: Generate checksums
+        working-directory: build
+        shell: pwsh
+        run: |
+          Get-ChildItem *.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)" | Out-File -Append SHA256SUMS-windows.txt -Encoding utf8
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            build/*.exe
+            build/SHA256SUMS-windows.txt
+          retention-days: 90
+
+  # Was release-suite-installers.yml.
+  # ── macOS: .dmg disk image ────────────────────────────────────
+  build-macos-installer:
+    name: macOS Installer (DMG)
+    needs: changes
+    if: >-
+      needs.changes.outputs.suite_installers == 'true'
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install SDL2
+        run: brew install sdl2
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Package DMG
+        working-directory: build
+        run: cpack -G DragNDrop
+
+      - name: Generate checksums
+        working-directory: build
+        run: shasum -a 256 *.dmg > SHA256SUMS-macos.txt 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-installer
+          path: |
+            build/*.dmg
+            build/SHA256SUMS-macos.txt
+          retention-days: 90
+
+  # Was release-suite-installers.yml (job id was release).
+  # ── Create GitHub Release with all installers ─────────────────
+  installers-release:
+    name: Create Release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: "v${{ inputs.version }}"
+    needs: [build-linux-installers, build-windows-installer, build-macos-installer]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Collect release files
+        run: |
+          mkdir -p release
+          find artifacts -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.exe" -o -name "*.dmg" -o -name "SHA256SUMS*" \) -exec cp {} release/ \;
+          cd release && cat SHA256SUMS-*.txt > SHA256SUMS.txt 2>/dev/null && rm -f SHA256SUMS-*.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}-suite
+          name: "eApps Suite ${{ env.TAG }} — Installers"
+          make_latest: false
+          body: |
+            ## eApps Suite ${{ env.TAG }} — Platform Installers
+
+            One-click installers for the eApps Suite (41 embedded apps in one launcher).
+
+            ### Downloads
+
+            | Platform | File | Type |
+            |----------|------|------|
+            | 🐧 Linux (Debian/Ubuntu) | `eApps-Suite-${{ env.VERSION }}-Linux.deb` | `.deb` package |
+            | 🐧 Linux (Fedora/RHEL) | `eApps-Suite-${{ env.VERSION }}-Linux.rpm` | `.rpm` package |
+            | 🪟 Windows | `eApps-Suite-${{ env.VERSION }}-win64.exe` | NSIS installer |
+            | 🍎 macOS | `eApps-Suite-${{ env.VERSION }}-Darwin.dmg` | Disk image |
+
+            ### Install
+
+            **Linux (DEB):**
+            ```bash
+            sudo dpkg -i eApps-Suite-${{ env.VERSION }}-Linux.deb
+            # Then launch from Applications menu or run: eapps_suite
+            ```
+
+            **Linux (RPM):**
+            ```bash
+            sudo rpm -i eApps-Suite-${{ env.VERSION }}-Linux.rpm
+            ```
+
+            **Windows:**
+            Run the `.exe` installer. eApps Suite will appear in your Start Menu.
+
+            **macOS:**
+            Open the `.dmg` and drag eApps Suite to Applications.
+
+            ### Verify
+            ```bash
+            sha256sum -c SHA256SUMS.txt
+            ```
+          files: release/*
+
+  # Was build-desktop.yml.
+  parse:
+    needs: changes
+    if: >-
+      needs.changes.outputs.desktop == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      app_id: ${{ steps.parse.outputs.app_id }}
+      version: ${{ steps.parse.outputs.version }}
+    steps:
+      - name: Parse tag or input
+        id: parse
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "app_id=${{ inputs.desktop_app }}" >> "$GITHUB_OUTPUT"
+            echo "version=dev-$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            APP_ID="${TAG%-v*}"
+            VERSION="${TAG#*-v}"
+            echo "app_id=${APP_ID}" >> "$GITHUB_OUTPUT"
+            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Was build-desktop.yml.
+  # ── eOffice Desktop (Electron) ──
+  build-eoffice:
+    permissions:
+      contents: write
+    needs: parse
+    if: needs.parse.outputs.app_id == 'eoffice-desktop'
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: eOffice-Setup.exe
+            platform: win
+          - os: macos-latest
+            artifact: eOffice.dmg
+            platform: mac
+          - os: ubuntu-latest
+            artifact: eOffice.AppImage
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: desktop-apps/eoffice
+        run: npm ci
+
+      - name: Build Electron app
+        working-directory: desktop-apps/eoffice
+        run: npx electron-builder --${{ matrix.platform }} --publish never
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eoffice-${{ matrix.platform }}
+          path: |
+            desktop-apps/eoffice/dist/*.exe
+            desktop-apps/eoffice/dist/*.dmg
+            desktop-apps/eoffice/dist/*.AppImage
+            desktop-apps/eoffice/dist/*.deb
+
+  # Was build-desktop.yml.
+  # ── EoStudio (Python — PyInstaller) ──
+  build-eostudio:
+    permissions:
+      contents: write
+    needs: parse
+    if: needs.parse.outputs.app_id == 'eostudio'
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            ext: exe
+            platform: win
+          - os: macos-latest
+            ext: dmg
+            platform: mac
+          - os: ubuntu-latest
+            ext: AppImage
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        working-directory: desktop-apps/eostudio
+        run: |
+          pip install -e .
+          pip install pyinstaller
+
+      - name: Build with PyInstaller
+        working-directory: desktop-apps/eostudio
+        run: |
+          pyinstaller --name EoStudio \
+            --onefile --windowed \
+            --add-data "eostudio/templates:eostudio/templates" \
+            eostudio/__main__.py
+
+      - name: Package (Linux AppImage)
+        if: matrix.platform == 'linux'
+        run: |
+          mkdir -p dist
+          chmod +x desktop-apps/eostudio/dist/EoStudio
+          cp desktop-apps/eostudio/dist/EoStudio dist/EoStudio.AppImage
+
+      - name: Package (macOS DMG)
+        if: matrix.platform == 'mac'
+        run: |
+          mkdir -p dist
+          hdiutil create -volname "EoStudio" -srcfolder desktop-apps/eostudio/dist/EoStudio \
+            -ov -format UDZO dist/EoStudio.dmg 2>/dev/null || \
+            cp desktop-apps/eostudio/dist/EoStudio dist/EoStudio-macos
+
+      - name: Package (Windows)
+        if: matrix.platform == 'win'
+        run: |
+          mkdir -p dist
+          cp desktop-apps/eostudio/dist/EoStudio.exe dist/EoStudio-Setup.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eostudio-${{ matrix.platform }}
+          path: dist/*
+
+  # Was build-desktop.yml.
+  # ── EoSim (Python — PyInstaller + Docker) ──
+  build-eosim:
+    permissions:
+      contents: write
+    needs: parse
+    if: needs.parse.outputs.app_id == 'eosim'
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+          - os: macos-latest
+            platform: mac
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        working-directory: desktop-apps/eosim
+        run: |
+          pip install -e .
+          pip install pyinstaller
+
+      - name: Build with PyInstaller
+        working-directory: desktop-apps/eosim
+        run: |
+          pyinstaller --name EoSim \
+            --onefile --windowed \
+            --add-data "platforms:platforms" \
+            eosim/__main__.py
+
+      - name: Package artifact
+        run: |
+          mkdir -p dist
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            chmod +x desktop-apps/eosim/dist/EoSim
+            cp desktop-apps/eosim/dist/EoSim dist/EoSim.AppImage
+          elif [ "${{ matrix.platform }}" = "win" ]; then
+            cp desktop-apps/eosim/dist/EoSim.exe dist/EoSim-Setup.exe
+          else
+            cp desktop-apps/eosim/dist/EoSim dist/EoSim-macos
+          fi
+        shell: bash
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eosim-${{ matrix.platform }}
+          path: dist/*
+
+  # Was build-desktop.yml.
+  build-eosim-docker:
+    permissions:
+      contents: write
+    needs: parse
+    if: needs.parse.outputs.app_id == 'eosim'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build Docker image
+        working-directory: desktop-apps/eosim
+        run: |
+          docker build -t embeddedos/eosim:${{ needs.parse.outputs.version }} .
+          docker tag embeddedos/eosim:${{ needs.parse.outputs.version }} embeddedos/eosim:latest
+
+      - name: Push Docker image
+        if: env.DOCKER_TOKEN != ''
+        env:
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+        run: |
+          echo "$DOCKER_TOKEN" | docker login -u embeddedos --password-stdin
+          docker push embeddedos/eosim:${{ needs.parse.outputs.version }}
+          docker push embeddedos/eosim:latest
+
+  # Was build-desktop.yml.
+  # ── eBrowser (C/CMake) ──
+  build-ebrowser:
+    permissions:
+      contents: write
+    needs: parse
+    if: needs.parse.outputs.app_id == 'ebrowser'
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            cmake_args: ''
+          - os: macos-latest
+            platform: mac
+            cmake_args: ''
+          - os: ubuntu-latest
+            platform: linux
+            cmake_args: '-DCMAKE_BUILD_TYPE=Release'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev libssl-dev
+
+      - name: Build eBrowser
+        working-directory: desktop-apps/ebrowser
+        run: |
+          cmake -B build ${{ matrix.cmake_args }}
+          cmake --build build --config Release --parallel
+
+      - name: Run tests
+        working-directory: desktop-apps/ebrowser
+        run: cd build && ctest -C Release --output-on-failure || true
+
+      - name: Package artifact
+        run: |
+          mkdir -p dist
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            cp desktop-apps/ebrowser/build/eBrowser dist/eBrowser.AppImage 2>/dev/null || true
+          elif [ "${{ matrix.platform }}" = "win" ]; then
+            cp desktop-apps/ebrowser/build/Release/eBrowser.exe dist/eBrowser-Setup.exe 2>/dev/null || true
+          else
+            cp desktop-apps/ebrowser/build/eBrowser dist/eBrowser-macos 2>/dev/null || true
+          fi
+        shell: bash
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ebrowser-${{ matrix.platform }}
+          path: dist/*
+
+  # Was build-desktop.yml.
+  # ── eBrowser WASM (Web build) ──
+  build-ebrowser-wasm:
+    permissions:
+      contents: write
+    needs: parse
+    if: needs.parse.outputs.app_id == 'ebrowser'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: mymindstorm/setup-emsdk@v16
+
+      - name: Build WASM
+        working-directory: desktop-apps/ebrowser
+        run: |
+          cmake -B build-web -DCMAKE_TOOLCHAIN_FILE=cmake/emscripten.cmake
+          cmake --build build-web
+
+      - name: Upload WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ebrowser-wasm
+          path: desktop-apps/ebrowser/build-web/*.wasm
+
+  # Was build-desktop.yml (job id was release).
+  # ── Release ──
+  desktop-release:
+    needs: [changes, parse, build-eoffice, build-eostudio, build-eosim, build-eosim-docker, build-ebrowser, build-ebrowser-wasm]
+    if: >-
+      needs.changes.outputs.desktop == 'true'
+      && (always() && startsWith(github.ref, 'refs/tags/') && !cancelled())
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "${{ needs.parse.outputs.app_id }} v${{ needs.parse.outputs.version }}"
+          body: |
+            ## ${{ needs.parse.outputs.app_id }} v${{ needs.parse.outputs.version }}
+
+            ### Downloads
+            | Platform | File |
+            |---|---|
+            | Windows | `.exe` installer |
+            | macOS | `.dmg` disk image |
+            | Linux | `.AppImage` portable |
+            | EoS | `.eapp` native package |
+
+            ### Code Signing
+            - Windows: Signed with EV certificate (if configured)
+            - macOS: Signed and notarized (if configured)
+            - Linux: Checksum verified
+          files: dist/*
+          generate_release_notes: true
+
+      - name: Update apps.json
+        run: |
+          APP_ID="${{ needs.parse.outputs.app_id }}"
+          VERSION="${{ needs.parse.outputs.version }}"
+          python3 -c "
+          import json
+          with open('data/apps.json', 'r', encoding='utf-8') as f:
+              data = json.load(f)
+          for app in data['apps']:
+              if app['id'] == '${APP_ID}' or app['id'] == '${APP_ID}-desktop':
+                  app['version'] = '${VERSION}'
+          data['meta']['lastUpdated'] = '$(date +%Y-%m-%d)'
+          with open('data/apps.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+          "
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/apps.json
+          git diff --cached --quiet || git commit -m "chore: update ${APP_ID} to v${VERSION}"
+          git push
+
+  # Was build-mobile.yml (job id was parse).
+  mobile-parse:
+    needs: changes
+    if: >-
+      needs.changes.outputs.mobile == 'true'
+    permissions:
+      contents: write
+    env:
+      FLUTTER_VERSION: '3.24.0'
+    runs-on: ubuntu-latest
+    outputs:
+      app_id: ${{ steps.parse.outputs.app_id }}
+      version: ${{ steps.parse.outputs.version }}
+    steps:
+      - name: Parse tag or input
+        id: parse
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "app_id=${{ inputs.mobile_app }}" >> "$GITHUB_OUTPUT"
+            echo "version=dev-$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            APP_ID="${TAG%-v*}"
+            VERSION="${TAG#*-v}"
+            echo "app_id=${APP_ID}" >> "$GITHUB_OUTPUT"
+            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Was build-mobile.yml.
+  build-android:
+    needs: mobile-parse
+    permissions:
+      contents: write
+    env:
+      FLUTTER_VERSION: '3.24.0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Install dependencies
+        working-directory: service-apps
+        run: flutter pub get
+
+      - name: Run tests
+        working-directory: service-apps
+        run: flutter test --coverage || true
+
+      - name: Build APK (release)
+        working-directory: service-apps
+        run: |
+          flutter build apk --release \
+            --build-name=${{ needs.mobile-parse.outputs.version }} \
+            --build-number=$(date +%Y%m%d%H)
+
+      - name: Build App Bundle (AAB)
+        working-directory: service-apps
+        run: |
+          flutter build appbundle --release \
+            --build-name=${{ needs.mobile-parse.outputs.version }} \
+            --build-number=$(date +%Y%m%d%H)
+
+      - name: Sign APK
+        if: env.ANDROID_KEYSTORE != ''
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE" | base64 -d > keystore.jks
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore keystore.jks \
+            -storepass "$ANDROID_STORE_PASSWORD" \
+            -keypass "$ANDROID_KEY_PASSWORD" \
+            service-apps/build/app/outputs/flutter-apk/app-release.apk \
+            "$ANDROID_KEY_ALIAS"
+
+      - name: Rename artifacts
+        run: |
+          APP_ID="${{ needs.mobile-parse.outputs.app_id }}"
+          VERSION="${{ needs.mobile-parse.outputs.version }}"
+          mkdir -p dist
+          cp service-apps/build/app/outputs/flutter-apk/app-release.apk \
+            dist/${APP_ID}-${VERSION}.apk
+          cp service-apps/build/app/outputs/bundle/release/app-release.aab \
+            dist/${APP_ID}-${VERSION}.aab
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ needs.mobile-parse.outputs.app_id }}
+          path: dist/*
+
+  # Was build-mobile.yml.
+  build-ios:
+    needs: mobile-parse
+    permissions:
+      contents: write
+    env:
+      FLUTTER_VERSION: '3.24.0'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Install dependencies
+        working-directory: service-apps
+        run: flutter pub get
+
+      - name: Build iOS (no codesign for CI)
+        working-directory: service-apps
+        run: |
+          flutter build ios --release --no-codesign \
+            --build-name=${{ needs.mobile-parse.outputs.version }} \
+            --build-number=$(date +%Y%m%d%H)
+
+      - name: Archive IPA
+        if: env.IOS_CERTIFICATE != ''
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          APP_ID="${{ needs.mobile-parse.outputs.app_id }}"
+          VERSION="${{ needs.mobile-parse.outputs.version }}"
+          mkdir -p dist
+          cd service-apps/build/ios/iphoneos
+          mkdir Payload
+          cp -r Runner.app Payload/
+          zip -r ../../../../dist/${APP_ID}-${VERSION}.ipa Payload
+
+      - name: Upload to TestFlight
+        if: env.APP_STORE_CONNECT_KEY != ''
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+        run: |
+          echo "Upload to TestFlight via App Store Connect API"
+          # xcrun altool --upload-app -f dist/*.ipa --type ios \
+          #   --apiKey "$APP_STORE_KEY_ID" --apiIssuer "$APP_STORE_ISSUER"
+
+  # Was build-mobile.yml (job id was release).
+  mobile-release:
+    needs: [mobile-parse, build-android, build-ios]
+    permissions:
+      contents: write
+    env:
+      FLUTTER_VERSION: '3.24.0'
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "${{ needs.mobile-parse.outputs.app_id }} v${{ needs.mobile-parse.outputs.version }}"
+          body: |
+            ## ${{ needs.mobile-parse.outputs.app_id }} v${{ needs.mobile-parse.outputs.version }}
+
+            ### Android Installation
+            1. Download the `.apk` file below
+            2. Enable "Install from Unknown Sources" in Settings
+            3. Open the APK to install
+
+            ### iOS
+            - Available via TestFlight (invite link in app description)
+            - Or build from source: `cd service-apps && flutter run`
+          files: dist/*
+
+      - name: Update apps.json
+        run: |
+          APP_ID="${{ needs.mobile-parse.outputs.app_id }}"
+          VERSION="${{ needs.mobile-parse.outputs.version }}"
+          python3 -c "
+          import json
+          with open('data/apps.json', 'r', encoding='utf-8') as f:
+              data = json.load(f)
+          for app in data['apps']:
+              if app['id'] == '${APP_ID}':
+                  app['version'] = '${VERSION}'
+          data['meta']['lastUpdated'] = '$(date +%Y-%m-%d)'
+          with open('data/apps.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+          "
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/apps.json
+          git diff --cached --quiet || git commit -m "chore: update $APP_ID to v$VERSION"
+          git push
+
+  # Was build-browser-extensions.yml.
+  # ────────────────────────────────────────────────────────────────
+  # Legacy eOffice extension builds (from extensions/browser/)
+  # ────────────────────────────────────────────────────────────────
+  build-chrome-eoffice:
+    needs: changes
+    if: >-
+      needs.changes.outputs.browser_extensions == 'true'
+      && (github.event_name == 'workflow_dispatch' && (inputs.browser_target == 'chrome' || inputs.browser_target == 'all') && inputs.browser_extension_app == '' || startsWith(github.ref, 'refs/tags/eoffice-chrome') || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')))
+    permissions:
+      contents: write
+      pages: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: extensions/browser
+        run: npm ci --ignore-scripts 2>/dev/null || true
+
+      - name: Build Chrome extension
+        working-directory: extensions/browser
+        run: |
+          VERSION="${GITHUB_REF_NAME#eoffice-chrome-v}"
+          [ "$VERSION" = "$GITHUB_REF_NAME" ] && VERSION="0.0.0-dev"
+
+          jq --arg v "$VERSION" '.version = $v' manifest.json > tmp.json && mv tmp.json manifest.json
+
+          mkdir -p ../../dist
+          zip -r ../../dist/eoffice-chrome-${VERSION}.zip . \
+            -x "node_modules/*" "*.git*" "package*.json" "tsconfig*"
+
+      - name: Upload Chrome artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-extension-eoffice
+          path: dist/eoffice-chrome-*.zip
+
+  # Was build-browser-extensions.yml.
+  build-firefox-eoffice:
+    needs: changes
+    if: >-
+      needs.changes.outputs.browser_extensions == 'true'
+      && (github.event_name == 'workflow_dispatch' && (inputs.browser_target == 'firefox' || inputs.browser_target == 'all') && inputs.browser_extension_app == '' || startsWith(github.ref, 'refs/tags/eoffice-firefox') || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')))
+    permissions:
+      contents: write
+      pages: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install web-ext
+        run: npm install -g web-ext
+
+      - name: Build Firefox extension (.xpi)
+        working-directory: extensions/browser
+        run: |
+          VERSION="${GITHUB_REF_NAME#eoffice-firefox-v}"
+          [ "$VERSION" = "$GITHUB_REF_NAME" ] && VERSION="0.0.0-dev"
+
+          jq --arg v "$VERSION" '
+            .version = $v |
+            .browser_specific_settings = {
+              "gecko": {
+                "id": "eoffice@embeddedos.org",
+                "strict_min_version": "109.0",
+                "update_url": "https://embeddedos-org.github.io/eApps/updates/firefox-updates.json"
+              }
+            }
+          ' manifest.json > manifest_ff.json && mv manifest_ff.json manifest.json
+
+          mkdir -p ../../dist
+          web-ext build --artifacts-dir ../../dist --filename eoffice-firefox-${VERSION}.xpi \
+            --ignore-files "node_modules" "package*.json" "tsconfig*"
+
+      - name: Upload Firefox artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-extension-eoffice
+          path: dist/eoffice-firefox-*.xpi
+
+  # Was build-browser-extensions.yml.
+  # ────────────────────────────────────────────────────────────────
+  # New browser-extensions/ matrix build (20 apps)
+  # ────────────────────────────────────────────────────────────────
+  discover-browser-extensions:
+    needs: changes
+    if: >-
+      needs.changes.outputs.browser_extensions == 'true'
+    permissions:
+      contents: write
+      pages: write
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has_apps: ${{ steps.discover.outputs.has_apps }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Discover browser extension apps
+        id: discover
+        run: |
+          FILTER="${{ inputs.browser_extension_app }}"
+          APPS="[]"
+          for dir in browser-extensions/*/; do
+            APP_NAME=$(basename "$dir")
+            if [ -f "${dir}manifest.json" ]; then
+              if [ -z "$FILTER" ] || [ "$APP_NAME" = "$FILTER" ]; then
+                APPS=$(echo "$APPS" | jq -c --arg app "$APP_NAME" '. + [$app]')
+              fi
+            fi
+          done
+          echo "matrix={\"app\":$APPS}" >> "$GITHUB_OUTPUT"
+          COUNT=$(echo "$APPS" | jq '. | length')
+          if [ "$COUNT" -gt 0 ]; then
+            echo "has_apps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_apps=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Was build-browser-extensions.yml.
+  build-browser-extension:
+    permissions:
+      contents: write
+      pages: write
+    needs: discover-browser-extensions
+    if: needs.discover-browser-extensions.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover-browser-extensions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install web-ext
+        run: npm install -g web-ext
+
+      - name: Install dependencies
+        working-directory: browser-extensions/${{ matrix.app }}
+        run: npm ci --ignore-scripts 2>/dev/null || npm install --ignore-scripts 2>/dev/null || true
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_NAME" == eos-ext-${{ matrix.app }}-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#eos-ext-${{ matrix.app }}-v}"
+          else
+            VERSION=$(jq -r '.version // "0.0.0-dev"' browser-extensions/${{ matrix.app }}/manifest.json)
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build Chrome extension (.zip)
+        working-directory: browser-extensions/${{ matrix.app }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          jq --arg v "$VERSION" '.version = $v' manifest.json > tmp.json && mv tmp.json manifest.json
+          mkdir -p ../../dist
+          zip -r ../../dist/${{ matrix.app }}-chrome-${VERSION}.zip . \
+            -x "node_modules/*" "*.git*" "package*.json" "tsconfig*" ".eslint*"
+
+      - name: Build Firefox extension (.xpi)
+        working-directory: browser-extensions/${{ matrix.app }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          jq --arg v "$VERSION" '
+            .version = $v |
+            .browser_specific_settings = {
+              "gecko": {
+                "id": "'${{ matrix.app }}'@embeddedos.org",
+                "strict_min_version": "109.0"
+              }
+            }
+          ' manifest.json > manifest_ff.json && mv manifest_ff.json manifest.json
+          web-ext build --artifacts-dir ../../dist \
+            --filename ${{ matrix.app }}-firefox-${VERSION}.xpi \
+            --ignore-files "node_modules" "package*.json" "tsconfig*"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-ext-${{ matrix.app }}
+          path: dist/*
+
+  # Was build-browser-extensions.yml (job id was release).
+  # ────────────────────────────────────────────────────────────────
+  # Release (tag-triggered only)
+  # ────────────────────────────────────────────────────────────────
+  browser-release:
+    needs: [changes, build-chrome-eoffice, build-firefox-eoffice, build-browser-extension]
+    if: >-
+      needs.changes.outputs.browser_extensions == 'true'
+      && (always() && startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+      pages: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Every artifact except the CLI tools' (cli-*): a tag matching both
+      # eos-ext-*-v* and eos-*-cli-v* runs the CLI group in the same run.
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '!cli-*'
+          path: dist
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "Browser Extension ${{ github.ref_name }}"
+          body: |
+            ## Browser Extension Release
+
+            ### Installation
+            **Chrome:**
+            1. Download the `.zip` file below
+            2. Go to `chrome://extensions/`
+            3. Enable "Developer mode"
+            4. Click "Load unpacked" and select the extracted folder
+
+            **Firefox:**
+            1. Download the `.xpi` file below
+            2. Go to `about:addons`
+            3. Click gear icon → "Install Add-on From File"
+            4. Select the `.xpi` file
+          files: dist/*
+
+  # Was build-browser-extensions.yml.
+  update-auto-update-manifest:
+    needs: browser-release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Generate Chrome update manifest
+        run: |
+          VERSION="${GITHUB_REF_NAME#*-v}"
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p updates
+
+          cat > updates/chrome-updates.xml << EOF
+          <?xml version='1.0' encoding='UTF-8'?>
+          <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
+            <app appid='eoffice-extension-id'>
+              <updatecheck codebase='https://github.com/embeddedos-org/eApps/releases/download/${TAG}/eoffice-chrome-${VERSION}.zip' version='${VERSION}' />
+            </app>
+          </gupdate>
+          EOF
+
+      - name: Generate Firefox update manifest
+        run: |
+          VERSION="${GITHUB_REF_NAME#*-v}"
+          TAG="${GITHUB_REF_NAME}"
+
+          cat > updates/firefox-updates.json << EOF
+          {
+            "addons": {
+              "eoffice@embeddedos.org": {
+                "updates": [
+                  {
+                    "version": "${VERSION}",
+                    "update_link": "https://github.com/embeddedos-org/eApps/releases/download/${TAG}/eoffice-firefox-${VERSION}.xpi"
+                  }
+                ]
+              }
+            }
+          }
+          EOF
+
+      - name: Commit update manifests
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add updates/
+          git diff --cached --quiet || git commit -m "chore: update browser extension auto-update manifests"
+          git push
+
+  # Was build-vscode-extension.yml.
+  build:
+    needs: changes
+    if: >-
+      needs.changes.outputs.vscode_extension == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: extensions/vscode
+        run: npm ci
+
+      - name: Install vsce
+        run: npm install -g @vscode/vsce
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_NAME" == eoffice-vscode-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#eoffice-vscode-v}"
+          else
+            VERSION="0.0.0-dev.$(date +%Y%m%d%H%M%S)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Update package version
+        working-directory: extensions/vscode
+        run: |
+          jq --arg v "${{ steps.version.outputs.version }}" '.version = $v' package.json > tmp.json
+          mv tmp.json package.json
+
+      - name: Compile TypeScript
+        working-directory: extensions/vscode
+        run: npm run compile 2>/dev/null || npx tsc -p tsconfig.json --noEmit false 2>/dev/null || true
+
+      - name: Package .vsix
+        working-directory: extensions/vscode
+        run: |
+          mkdir -p ../../dist
+          vsce package --no-dependencies -o ../../dist/eoffice-vscode-${{ steps.version.outputs.version }}.vsix
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vscode-extension
+          path: dist/*.vsix
+
+  # Was build-vscode-extension.yml (job id was release).
+  vscode-release:
+    permissions:
+      contents: write
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vscode-extension
+          path: dist
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "eOffice for VS Code ${{ github.ref_name }}"
+          body: |
+            ## eOffice for VS Code
+
+            ### Installation
+            ```bash
+            code --install-extension eoffice-vscode-*.vsix
+            ```
+
+            Or install from VS Code:
+            1. Open Extensions panel (`Ctrl+Shift+X`)
+            2. Click `...` menu → "Install from VSIX..."
+            3. Select the downloaded `.vsix` file
+          files: dist/*.vsix
+
+  # Was build-vscode-extension.yml.
+  publish-marketplace:
+    needs: vscode-release
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/') && vars.PUBLISH_VSCE == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vscode-extension
+          path: dist
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install vsce
+        run: npm install -g @vscode/vsce
+
+      - name: Publish to VS Code Marketplace
+        run: vsce publish --packagePath dist/*.vsix
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+
+  # Was build-cli-tools.yml.
+  discover:
+    needs: changes
+    if: >-
+      needs.changes.outputs.cli_tools == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      node_matrix: ${{ steps.discover.outputs.node_matrix }}
+      python_matrix: ${{ steps.discover.outputs.python_matrix }}
+      has_node: ${{ steps.discover.outputs.has_node }}
+      has_python: ${{ steps.discover.outputs.has_python }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Discover CLI tools
+        id: discover
+        run: |
+          FILTER="${{ inputs.cli_tool }}"
+          NODE_APPS="[]"
+          PYTHON_APPS="[]"
+
+          for dir in cli-tools/*/; do
+            APP_NAME=$(basename "$dir")
+
+            if [ -n "$FILTER" ] && [ "$APP_NAME" != "$FILTER" ]; then
+              continue
+            fi
+
+            if [ -f "${dir}package.json" ]; then
+              NODE_APPS=$(echo "$NODE_APPS" | jq -c --arg app "$APP_NAME" '. + [$app]')
+            elif [ -f "${dir}pyproject.toml" ]; then
+              PYTHON_APPS=$(echo "$PYTHON_APPS" | jq -c --arg app "$APP_NAME" '. + [$app]')
+            fi
+          done
+
+          echo "node_matrix={\"app\":$NODE_APPS}" >> "$GITHUB_OUTPUT"
+          echo "python_matrix={\"app\":$PYTHON_APPS}" >> "$GITHUB_OUTPUT"
+
+          NODE_COUNT=$(echo "$NODE_APPS" | jq '. | length')
+          PYTHON_COUNT=$(echo "$PYTHON_APPS" | jq '. | length')
+          echo "has_node=$( [ "$NODE_COUNT" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "has_python=$( [ "$PYTHON_COUNT" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+
+  # Was build-cli-tools.yml.
+  build-node:
+    permissions:
+      contents: write
+    needs: discover
+    if: needs.discover.outputs.has_node == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.node_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: cli-tools/${{ matrix.app }}
+        run: npm ci 2>/dev/null || npm install 2>/dev/null || true
+
+      - name: Run tests
+        working-directory: cli-tools/${{ matrix.app }}
+        run: npm test 2>/dev/null || true
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_NAME" == eos-${{ matrix.app }}-cli-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#eos-${{ matrix.app }}-cli-v}"
+          elif [[ "$GITHUB_REF_NAME" == eos-cli-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#eos-cli-v}"
+          else
+            VERSION=$(jq -r '.version // "0.0.0-dev"' cli-tools/${{ matrix.app }}/package.json)
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Update version
+        working-directory: cli-tools/${{ matrix.app }}
+        run: |
+          jq --arg v "${{ steps.version.outputs.version }}" '.version = $v' package.json > tmp.json
+          mv tmp.json package.json
+
+      - name: Pack tarball
+        working-directory: cli-tools/${{ matrix.app }}
+        run: |
+          mkdir -p ../../dist
+          npm pack --pack-destination ../../dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-node-${{ matrix.app }}
+          path: dist/*.tgz
+
+  # Was build-cli-tools.yml.
+  build-python:
+    permissions:
+      contents: write
+    needs: discover
+    if: needs.discover.outputs.has_python == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.python_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: pip install build
+
+      - name: Run tests
+        working-directory: cli-tools/${{ matrix.app }}
+        run: |
+          pip install -e ".[dev]" 2>/dev/null || pip install -e . 2>/dev/null || true
+          python -m pytest 2>/dev/null || true
+
+      - name: Build wheel and sdist
+        working-directory: cli-tools/${{ matrix.app }}
+        run: |
+          python -m build
+          mkdir -p ../../dist
+          cp dist/*.whl dist/*.tar.gz ../../dist/ 2>/dev/null || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-python-${{ matrix.app }}
+          path: dist/*
+
+  # Was build-cli-tools.yml.
+  publish-npm:
+    needs: [changes, discover, build-node]
+    if: >-
+      needs.changes.outputs.cli_tools == 'true'
+      && (always() && needs.build-node.result == 'success' && startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.node_matrix) }}
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cli-node-${{ matrix.app }}
+          path: dist
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Publish to npm
+        if: env.NPM_TOKEN != ''
+        run: |
+          for tgz in dist/*.tgz; do
+            echo "Publishing $tgz ..."
+            npm publish "$tgz" --access public || true
+          done
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # Was build-cli-tools.yml.
+  publish-pypi:
+    needs: [changes, discover, build-python]
+    if: >-
+      needs.changes.outputs.cli_tools == 'true'
+      && (always() && needs.build-python.result == 'success' && startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.python_matrix) }}
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cli-python-${{ matrix.app }}
+          path: dist
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install twine
+        run: pip install twine
+
+      - name: Publish to PyPI
+        if: env.PYPI_API_TOKEN != ''
+        run: |
+          twine upload dist/*.whl dist/*.tar.gz || true
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+
+  # Was build-cli-tools.yml (job id was release).
+  cli-release:
+    needs: [changes, build-node, build-python]
+    if: >-
+      needs.changes.outputs.cli_tools == 'true'
+      && (always() && startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Only the CLI tools' artifacts (cli-node-*, cli-python-*): a tag
+      # matching both eos-ext-*-v* and eos-*-cli-v* runs the browser-extension
+      # group in the same run.
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "CLI Tools ${{ github.ref_name }}"
+          body: |
+            ## CLI Tools Release
+
+            ### Node.js tools
+            ```bash
+            npm install -g <package-name>
+            ```
+
+            ### Python tools
+            ```bash
+            pip install <package-name>
+            ```
+          files: dist/*
+
+  # Was build-enterprise.yml (job id was discover).
+  enterprise-discover:
+    needs: changes
+    if: >-
+      needs.changes.outputs.enterprise == 'true'
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has_apps: ${{ steps.discover.outputs.has_apps }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Discover enterprise apps
+        id: discover
+        run: |
+          FILTER="${{ inputs.enterprise_app }}"
+          APPS="[]"
+
+          # If triggered by tag, extract app name from tag
+          if [[ "$GITHUB_REF_NAME" == enterprise-*-v* ]]; then
+            TAG_APP="${GITHUB_REF_NAME#enterprise-}"
+            TAG_APP="${TAG_APP%-v*}"
+            FILTER="$TAG_APP"
+          fi
+
+          for dir in enterprise/*/; do
+            APP_NAME=$(basename "$dir")
+            [ "$APP_NAME" = "*" ] && continue
+            if [ -d "${dir}docker" ] || [ -f "${dir}docker/Dockerfile" ]; then
+              if [ -z "$FILTER" ] || [ "$APP_NAME" = "$FILTER" ]; then
+                APPS=$(echo "$APPS" | jq -c --arg app "$APP_NAME" '. + [$app]')
+              fi
+            fi
+          done
+
+          echo "matrix={\"app\":$APPS}" >> "$GITHUB_OUTPUT"
+          COUNT=$(echo "$APPS" | jq '. | length')
+          echo "has_apps=$( [ "$COUNT" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+
+  # Was build-enterprise.yml.
+  build-docker:
+    needs: enterprise-discover
+    permissions:
+      contents: write
+      packages: write
+    if: needs.enterprise-discover.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.enterprise-discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_NAME" == enterprise-${{ matrix.app }}-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#enterprise-${{ matrix.app }}-v}"
+          else
+            VERSION="0.0.0-dev.$(date +%Y%m%d%H%M%S)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        if: >
+          inputs.enterprise_push_docker == true ||
+          startsWith(github.ref, 'refs/tags/')
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: enterprise/${{ matrix.app }}
+          file: enterprise/${{ matrix.app }}/docker/Dockerfile
+          push: ${{ inputs.enterprise_push_docker == true || startsWith(github.ref, 'refs/tags/') }}
+          tags: |
+            embeddedos/${{ matrix.app }}:enterprise-${{ steps.version.outputs.version }}
+            embeddedos/${{ matrix.app }}:enterprise-latest
+          labels: |
+            org.opencontainers.image.title=${{ matrix.app }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.source=https://github.com/embeddedos-org/eApps
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Save Docker image as tarball
+        run: |
+          mkdir -p dist
+          docker save embeddedos/${{ matrix.app }}:enterprise-${{ steps.version.outputs.version }} \
+            | gzip > dist/${{ matrix.app }}-enterprise-${{ steps.version.outputs.version }}-docker.tar.gz
+
+      - name: Upload Docker artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-${{ matrix.app }}
+          path: dist/*-docker.tar.gz
+
+  # Was build-enterprise.yml.
+  build-helm:
+    needs: enterprise-discover
+    permissions:
+      contents: write
+      packages: write
+    if: needs.enterprise-discover.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.enterprise-discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check for Helm chart
+        id: check
+        run: |
+          if [ -d "enterprise/${{ matrix.app }}/helm" ] && [ -f "enterprise/${{ matrix.app }}/helm/Chart.yaml" ]; then
+            echo "has_chart=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_chart=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Determine version
+        if: steps.check.outputs.has_chart == 'true'
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_NAME" == enterprise-${{ matrix.app }}-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#enterprise-${{ matrix.app }}-v}"
+          else
+            VERSION="0.0.0-dev"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Helm
+        if: steps.check.outputs.has_chart == 'true'
+        uses: azure/setup-helm@v4
+
+      - name: Update Chart version
+        if: steps.check.outputs.has_chart == 'true'
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          sed -i "s/^version:.*/version: ${VERSION}/" enterprise/${{ matrix.app }}/helm/Chart.yaml
+          sed -i "s/^appVersion:.*/appVersion: \"${VERSION}\"/" enterprise/${{ matrix.app }}/helm/Chart.yaml
+
+      - name: Lint Helm chart
+        if: steps.check.outputs.has_chart == 'true'
+        run: helm lint enterprise/${{ matrix.app }}/helm/
+
+      - name: Package Helm chart
+        if: steps.check.outputs.has_chart == 'true'
+        run: |
+          mkdir -p dist
+          helm package enterprise/${{ matrix.app }}/helm/ --destination dist/
+
+      - name: Upload Helm artifact
+        if: steps.check.outputs.has_chart == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: helm-${{ matrix.app }}
+          path: dist/*.tgz
+
+  # Was build-enterprise.yml (job id was release).
+  enterprise-release:
+    needs: [changes, build-docker, build-helm]
+    if: >-
+      needs.changes.outputs.enterprise == 'true'
+      && (always() && startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Parse tag
+        id: tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APP="${TAG#enterprise-}"
+          APP="${APP%-v*}"
+          VERSION="${TAG#*-v}"
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "Enterprise ${{ steps.tag.outputs.app }} v${{ steps.tag.outputs.version }}"
+          body: |
+            ## Enterprise Release: ${{ steps.tag.outputs.app }} v${{ steps.tag.outputs.version }}
+
+            ### Docker
+            ```bash
+            docker pull embeddedos/${{ steps.tag.outputs.app }}:enterprise-${{ steps.tag.outputs.version }}
+            ```
+
+            ### Helm
+            ```bash
+            helm install ${{ steps.tag.outputs.app }} ./${{ steps.tag.outputs.app }}-${{ steps.tag.outputs.version }}.tgz
+            ```
+
+            ### Manual Docker Load
+            ```bash
+            docker load < ${{ steps.tag.outputs.app }}-enterprise-${{ steps.tag.outputs.version }}-docker.tar.gz
+            ```
+          files: dist/*
