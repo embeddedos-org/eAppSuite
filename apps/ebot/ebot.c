@@ -47,16 +47,21 @@ static int ebot_http_request(ebot_state_t *s, const char *method,
     }
     s->connected = true;
 
+    /* Only the headers go through this buffer; the body is sent from the
+     * caller's memory. Formatting both into one buffer let a body near
+     * sizeof(request) push the request past it, and send() then read beyond
+     * the buffer by snprintf's would-be length. */
     char request[EBOT_RESPONSE_BUF];
+    size_t blen = body ? strlen(body) : 0;
     int rlen;
-    if (body && strlen(body) > 0) {
+    if (blen > 0) {
         rlen = snprintf(request, sizeof(request),
             "%s %s HTTP/1.1\r\n"
             "Host: %s:%d\r\n"
             "Content-Type: application/json\r\n"
-            "Content-Length: %d\r\n"
-            "Connection: close\r\n\r\n%s",
-            method, path, s->host, s->port, (int)strlen(body), body);
+            "Content-Length: %zu\r\n"
+            "Connection: close\r\n\r\n",
+            method, path, s->host, s->port, blen);
     } else {
         rlen = snprintf(request, sizeof(request),
             "%s %s HTTP/1.1\r\n"
@@ -64,7 +69,13 @@ static int ebot_http_request(ebot_state_t *s, const char *method,
             "Connection: close\r\n\r\n",
             method, path, s->host, s->port);
     }
+    if (rlen < 0 || (size_t)rlen >= sizeof(request)) {
+        CLOSE_SOCKET(fd);
+        return -1;
+    }
     send(fd, request, rlen, 0);
+    if (blen > 0)
+        send(fd, body, (int)blen, 0);
 
     int total = 0;
     char buf[4096];
