@@ -103,7 +103,7 @@
   </div>
 </footer>
 <script>
-const CATEGORY_META={health:{label:'Health Suite',icon:'❤️',tests:'141 tests passing'},native:{label:'Native LVGL Apps',icon:'⚙️',tests:'1,058 tests passing'},'browser-ext':{label:'Browser Extensions',icon:'🌐',tests:'460 tests passing'},'ide-ext':{label:'IDE Extensions',icon:'🛠️',tests:'460 tests passing'},'mobile-android':{label:'Android Apps',icon:'📱',tests:'37 tests passing'},'mobile-ios':{label:'iOS Apps',icon:'🍎',tests:'37 tests passing'},desktop:{label:'Desktop Apps',icon:'🖥️',tests:'150 tests passing'},service:{label:'Cloud Services',icon:'☁️',tests:'26 tests passing'},'os-images':{label:'OS Images',icon:'💿',tests:'13 QEMU tests passing'}};
+const CATEGORY_META={health:{label:'Health Suite',icon:'❤️',tests:'141 tests passing'},native:{label:'Native LVGL Apps',icon:'⚙️',tests:'1,058 tests passing'},'browser-ext':{label:'Browser Extensions',icon:'🌐',tests:'460 tests passing'},'ide-ext':{label:'IDE Extensions',icon:'🛠️',tests:'460 tests passing'},'mobile-android':{label:'Android Apps',icon:'📱',tests:'37 tests passing'},'mobile-ios':{label:'iOS Apps',icon:'🍎',tests:'37 tests passing'},desktop:{label:'Desktop Apps',icon:'🖥️',tests:'150 tests passing'},service:{label:'Cloud Services',icon:'☁️',tests:'26 tests passing'},'os-images':{label:'OS Images',icon:'💿',tests:'13 QEMU tests passing'},extensions:{label:'Extensions',icon:'🧩',tests:''},mobile:{label:'Mobile Apps',icon:'📱',tests:''}};
 const PLATFORM_LABELS={chrome:'Chrome',firefox:'Firefox',safari:'Safari',edge:'Edge',vscode:'VS Code',jetbrains:'JetBrains',windows:'Windows',macos:'macOS',linux:'Linux',android:'Android',ios:'iOS',eos:'EoS',web:'Web',pwa:'PWA',arm64:'ARM64',x86_64:'x86_64',riscv:'RISC-V',iso:'ISO'};
 let allApps=[],activeCategory='all',searchQuery='';
 async function loadApps(){
@@ -144,15 +144,18 @@ function renderAll(){
   if(!filtered.length){sections.innerHTML='<div class="empty-state"><div class="icon">🔍</div><p>No apps match your search.</p></div>';return;}
   const groups={};
   filtered.forEach(app=>{if(!groups[app.category])groups[app.category]=[];groups[app.category].push(app);});
-  const catOrder=['health','native','browser-ext','ide-ext','mobile-android','mobile-ios','desktop','service','os-images'];
-  sections.innerHTML=catOrder.filter(c=>groups[c]).map(cat=>{
+  const catOrder=['health','native','browser-ext','ide-ext','extensions','mobile-android','mobile-ios','mobile','desktop','service','os-images'];
+  // Categories the page has no entry for still get a section, after the known
+  // ones, so no app in the catalogue is left off the page.
+  const cats=[...catOrder,...Object.keys(groups).filter(c=>!catOrder.includes(c))];
+  sections.innerHTML=cats.filter(c=>groups[c]).map(cat=>{
     const meta=CATEGORY_META[cat]||{label:cat,icon:'📦',tests:''};
     return `<div class="category-section">
       <div class="category-header">
         <span class="category-icon">${meta.icon}</span>
         <span class="category-name">${meta.label}</span>
         <span class="category-badge">${groups[cat].length}</span>
-        <span class="category-test-badge">✓ ${meta.tests}</span>
+        ${meta.tests?`<span class="category-test-badge">✓ ${meta.tests}</span>`:''}
       </div>
       <div class="grid">${groups[cat].map(renderCard).join('')}</div>
     </div>`;
@@ -161,7 +164,7 @@ function renderAll(){
 function renderCard(app){
   const platforms=(app.platform||[]).slice(0,4);
   const extra=(app.platform||[]).length-4;
-  const fallback={'health':'❤️','native':'⚙️','browser-ext':'🌐','ide-ext':'🛠️','mobile-android':'📱','mobile-ios':'🍎',desktop:'🖥️',service:'☁️','os-images':'💿'}[app.category]||'📦';
+  const fallback={'health':'❤️','native':'⚙️','browser-ext':'🌐','ide-ext':'🛠️','mobile-android':'📱','mobile-ios':'🍎',desktop:'🖥️',service:'☁️','os-images':'💿',extensions:'🧩',mobile:'📱'}[app.category]||'📦';
   return `<div class="app-card" onclick="window.open('${app.repo||'https://github.com/embeddedos-org/eApps'}','_blank')">
     <div class="app-card-header">
       <img class="app-icon" src="${app.icon||''}" alt="${app.name}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
