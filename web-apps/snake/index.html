@@ -67,14 +67,18 @@ function setDir(x,y){if(!running)return;const last=turns.length?turns[turns.leng
 function tick(){
   if(turns.length)dir=turns.shift();
   const head={x:(snake[0].x+dir.x+COLS)%COLS,y:(snake[0].y+dir.y+ROWS)%ROWS};
-  if(snake.some(s=>s.x===head.x&&s.y===head.y)){
+  // Unless the snake eats, its tail leaves its cell on this move, so the head
+  // may enter that cell.
+  const eats=head.x===food.x&&head.y===food.y;
+  const body=eats?snake:snake.slice(0,-1);
+  if(body.some(s=>s.x===head.x&&s.y===head.y)){
     running=false;clearInterval(loop);
     const ov=document.getElementById('overlay');
     ov.innerHTML=`<h2 style="color:white">Game Over</h2><p style="color:#94a3b8">Score: ${score}</p><button class="start-btn" onclick="startGame()">Play Again</button>`;
     ov.style.display='flex';return;
   }
   snake.unshift(head);
-  if(head.x===food.x&&head.y===food.y){score++;document.getElementById('score').textContent=score;placeFood();}
+  if(eats){score++;document.getElementById('score').textContent=score;placeFood();}
   else snake.pop();
   draw();
 }

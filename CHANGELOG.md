@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- The Snake web app no longer ends the game when the head moves into the cell the tail is
+  leaving. `tick()` checked the new head against every segment, the tail included, before it
+  dropped the tail, so a snake chasing its own tail died on a legal move. The tail is now left
+  out of the check unless the snake eats on that move, since only then does the tail stay put.
 - Resizing the window no longer wipes the picture in the ePaint web app. `resize()` set the
   canvas size, which clears a canvas, and then filled it white, so any resize (a window resize, a
   phone or tablet turned on its side) erased the drawing. The picture is now copied before the

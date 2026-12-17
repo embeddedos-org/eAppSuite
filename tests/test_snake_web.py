@@ -1,5 +1,6 @@
 """
-Snake web app: two turns pressed within one move do not reverse the snake.
+Snake web app: two turns pressed within one move do not reverse the snake,
+and the head may move into the cell the tail is leaving.
 
 The inline script in web-apps/snake/index.html is run in Node with a minimal
 DOM and canvas stub. Arrow keys are sent through the page's keydown listener,
@@ -63,6 +64,8 @@ function run(seed, steps) {
     if (step === 'tick') {
       vm.runInContext('tick()', ctx);
       heads.push(JSON.parse(vm.runInContext('JSON.stringify(snake[0])', ctx)));
+    } else if (step.startsWith('js:')) {
+      vm.runInContext(step.slice(3), ctx);  // set up a position directly
     } else {
       keydown.forEach(fn => fn({ key: step }));
     }
@@ -127,3 +130,38 @@ def test_quick_turns_do_not_reverse_the_snake(index):
             f"e.g. seed {r['seed']}: running={r['running']}, heads {r['heads']}, "
             f"expected {expected}"
         )
+
+
+# A snake of four curled in a 2x2 square: head (8,8) moving up, body (8,9),
+# (7,9), tail (7,8). Turning left moves the head into the tail's cell.
+CURL = "js:snake=[{x:8,y:8},{x:8,y:9},{x:7,y:9},{x:7,y:8}];dir={x:0,y:-1}"
+
+TAIL_CASES = [
+    # the tail leaves the cell on the same move, so the move is legal
+    ([CURL, "ArrowLeft", "tick"], True, [(7, 8)]),
+    ([CURL, "ArrowLeft", "tick", "ArrowDown", "tick"], True, [(7, 8), (7, 9)]),
+    # eating keeps the tail where it is, so the head runs into it
+    ([CURL, "js:food={x:7,y:8}", "ArrowLeft", "tick"], False, [(8, 8)]),
+    # running into any other part of the body still ends the game
+    (["js:snake=[{x:8,y:8},{x:7,y:8},{x:7,y:9},{x:8,y:9},{x:9,y:9}];dir={x:1,y:0}",
+      "ArrowDown", "tick"], False, [(8, 8)]),
+]
+
+
+@pytest.mark.parametrize(
+    "index", range(len(TAIL_CASES)), ids=["tail-left", "tail-left-down", "eat-tail", "body"]
+)
+def test_head_may_follow_the_tail_into_its_cell(index):
+    steps, running, heads = TAIL_CASES[index]
+    payload = {"seeds": [1], "cases": [steps]}
+    proc = subprocess.run(
+        [NODE, "-e", HARNESS, str(HTML), json.dumps(payload)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout)[0][0]
+    assert result["running"] is running
+    assert result["heads"] == [{"x": x, "y": y} for x, y in heads]
